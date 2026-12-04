@@ -114,13 +114,16 @@ quotes and write each `'` as `'\''`.
 - **Free Flow models generate at once.** With the default image model (Nano Banana 2.1) Flow
   does not ask, so `flow image` without `--max-credits` already makes and downloads the images
   (`"status": "done"`, `credits_spent` 0, a warning saying Flow did not ask). Run it only when
-  the user wants the images. Flow's agent may instead ask in the chat ("Generating 2 images will
-  cost 0 credits (Free). Do you want to proceed?"): aistudio answers yes itself when that
-  question plans the requested count, model and aspect (a warning says "aistudio said yes"), and
-  then waits for the images. If the question plans something else, or comes back after the yes,
-  aistudio answers nothing and stops with error code `AGENT_REPLY`, whose `message` quotes Flow's
-  question: nothing was generated, so show the user the question and fix the prompt or
-  `--count`/`--aspect`. Never answer Flow's chat yourself in the browser. A `TIMEOUT` error saying Flow "was still generating without asking"
+  the user wants the images. Flow's agent may instead ask in the chat, with no Approve card
+  ("Generating 2 images will cost 0 credits (Free). Do you want to proceed?"). aistudio types the
+  answer itself: for 0 credits it says yes when the question plans the requested count, model and
+  aspect (a warning says "aistudio said yes"); for a price it says yes only when the price fits
+  `--max-credits` and the plan matches, exactly like a card (`"quote_source": "chat"`). Otherwise
+  it types no and stops: `AGENT_REPLY` (free plan mismatch), `OVER_BUDGET` (re-run with the
+  `--max-credits` its hint names, if the user accepts that price) or `PLAN_MISMATCH`; the
+  `message` quotes Flow's question and nothing was generated or spent. Never answer Flow's chat
+  yourself in the browser.
+  A `TIMEOUT` error saying Flow "was still generating without asking"
   or "had not finished replying" means Flow may still finish the images: tell the user to check
   the project in Flow, never re-run it blindly: find the newest images with `flow media` and
   `flow download` them. A warning that Flow's reply "never reached aistudio" means the image was

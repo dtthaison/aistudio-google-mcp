@@ -1547,3 +1547,15 @@ made-up bodies of the same shape (`prompt_wire` in `tests/conftest.py`).
   so did restoring 16:9. aistudio now opens the menu and clicks the item; a free probe set
   1:1 x1 and restored 16:9 x2, each choice saved by one `Kcr7Ub` as before. aistudio still
   offers only the five older image ratios.
+
+### Flow asks in chat text, with no card (2026-12-04, from a user's screenshot)
+
+- With Flow Agent on, a free Nano Banana 2.1 run can stop at a plain chat message instead of
+  generating: "I will generate 2 images using Nano Banana 2.1 in 3:4 aspect ratio, ... Generating
+  2 images will cost 0 credits (Free). Do you want to proceed?". There is no permission card and no
+  Approve radio; typing "yes" in the prompt box starts the generation.
+- aistudio reads "Generating N image(s)/video(s) will cost C credits ... Do you want to proceed?"
+  from the agent message. C = 0: it types yes when the plan sentence matches count, model and
+  aspect. C > 0: it is a quote (`quote_source` "chat") under the normal `--max-credits` and plan
+  checks, answered by typing yes or no. Not yet seen live with a price; the paid form is assumed
+  to use the same sentence.

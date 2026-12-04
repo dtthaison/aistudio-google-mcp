@@ -6,7 +6,7 @@ from datetime import datetime
 import pytest
 
 from aistudio._app.flow import STATE_FILE, flow_credits, flow_generate
-from aistudio._flow.page import AgentTurn, Defaults, FlowOutcome
+from aistudio._flow.page import AgentTurn, Defaults, FlowOutcome, chat_ask
 from aistudio._flow.rows import FlowMedia, ProjectContents, Quote
 from aistudio.exceptions import (
     AgentReplyError,
@@ -103,6 +103,11 @@ class FakePage:
         if self.follow_error:
             self.paid_media = ["m9"]
             raise self.follow_error
+        return self.outcome
+
+    async def say_yes_and_follow(self, *, count, credits, timeout_s, kind, known=frozenset()):
+        self.started = True
+        self.calls.append(("chat yes", credits))
         return self.outcome
 
     async def credits(self):
@@ -861,12 +866,12 @@ ASKED = ("I will generate 2 images using Nano Banana 2.1 in 3:4 aspect ratio, us
 async def test_a_free_question_is_answered_yes_and_followed(logged_in_profile, tmp_path):
     # Live 2026-12-04: Flow asked in chat text for 0 credits and waited; aistudio waited 240 s
     # for a generation that only a "yes" starts.
-    from aistudio._flow.page import free_ask
+    from aistudio._flow.page import chat_ask
     from aistudio._flow.rows import Generated
 
     made = (Generated("g1", "success", "image", "Nano Banana 2.1", "3:4"),
             Generated("g2", "success", "image", "Nano Banana 2.1", "3:4"))
-    kw, pages, _ = harness(turn=[AgentTurn(ASKED, None, free_ask=free_ask(ASKED)),
+    kw, pages, _ = harness(turn=[AgentTurn(ASKED, None, chat_ask=chat_ask(ASKED)),
                                  AgentTurn("Here they are.", None, generated=made)],
                            credit_values=(1010, 1010))
     (tmp_path / "out").mkdir()
@@ -880,11 +885,38 @@ async def test_a_free_question_is_answered_yes_and_followed(logged_in_profile, t
 
 
 async def test_a_free_question_for_something_else_is_not_answered(logged_in_profile, tmp_path):
-    from aistudio._flow.page import free_ask
+    from aistudio._flow.page import chat_ask
 
-    kw, pages, _ = harness(turn=[AgentTurn(ASKED, None, free_ask=free_ask(ASKED))])
+    kw, pages, _ = harness(turn=[AgentTurn(ASKED, None, chat_ask=chat_ask(ASKED))])
     with pytest.raises(AgentReplyError) as info:
         await flow_generate(logged_in_profile(), "image", "a match girl", count=1,
                             out=tmp_path / "x.png", **kw)
     assert "2 images, not 1" in info.value.message
-    assert ("submit", "yes") not in pages[0].calls
+    assert ("submit", "yes") not in pages[0].calls and ("reject",) in pages[0].calls
+
+
+
+def _priced(credits):
+    text = TEXT + f" Generating 1 video will cost {credits} credits. Do you want to proceed?"
+    asked = chat_ask(text)
+    return AgentTurn(text, Quote(1, "video", credits), chat_ask=asked, quote_source="chat")
+
+
+async def test_a_priced_chat_question_within_budget_is_answered_yes(logged_in_profile, tmp_path):
+    # The user's call (2026-12-04): a paid question in Flow's chat is answered too, when it fits
+    # the --max-credits they gave.
+    kw, pages, _ = harness(turn=_priced(10))
+    result = await flow_generate(logged_in_profile(), "video", "an apple", model="veo-3.1-lite",
+                                 duration=8, max_credits=10, out=tmp_path / "a.mp4", **kw)
+    assert result["status"] == "done" and result["quote_source"] == "chat"
+    assert ("chat yes", 10) in pages[0].calls
+    assert not any(c[0] == "approve" for c in pages[0].calls)
+
+
+async def test_a_priced_chat_question_over_budget_is_declined(logged_in_profile, tmp_path):
+    kw, pages, _ = harness(turn=_priced(10))
+    with pytest.raises(OverBudgetError):
+        await flow_generate(logged_in_profile(), "video", "an apple", model="veo-3.1-lite",
+                            duration=8, max_credits=5, out=tmp_path / "a.mp4", **kw)
+    assert ("reject",) in pages[0].calls
+    assert not any(c[0] == "chat yes" for c in pages[0].calls)

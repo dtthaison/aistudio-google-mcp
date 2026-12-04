@@ -675,14 +675,15 @@ FREE_ASKED = ("I will generate 2 images using Nano Banana 2.1 in 3:4 aspect rati
 
 
 def test_a_free_question_gives_count_model_and_aspect():
-    from aistudio._flow.page import FreeAsk, free_ask
+    from aistudio._flow.page import ChatAsk, chat_ask
 
-    assert free_ask(FREE_ASKED) == FreeAsk(2, "image", "Nano Banana 2.1", "3:4")
-    assert free_ask("Generating 1 image will cost 0 credits (Free). Do you want to proceed?") == (
-        FreeAsk(1, "image", None, None))
-    # a price is never a free question, and neither is a plain reply
-    assert free_ask("Generating 2 images will cost 20 credits. Do you want to proceed?") is None
-    assert free_ask("I've generated it.") is None
+    assert chat_ask(FREE_ASKED) == ChatAsk(2, "image", "Nano Banana 2.1", "3:4")
+    assert chat_ask("Generating 1 image will cost 0 credits (Free). Do you want to proceed?") == (
+        ChatAsk(1, "image", None, None))
+    # a priced question keeps its price (checked against --max-credits); a plain reply is none
+    assert chat_ask("Generating 2 images will cost 1,020 credits. Do you want to proceed?") == (
+        ChatAsk(2, "image", None, None, 1020))
+    assert chat_ask("I've generated it.") is None
 
 
 async def test_a_free_question_ends_the_wait_for_a_generation(fake_ui):
@@ -690,5 +691,30 @@ async def test_a_free_question_ends_the_wait_for_a_generation(fake_ui):
                  texts={PROMPT_EDITOR: ["Make 2 images."], AGENT_MESSAGE: [FREE_ASKED]})
     turn = await FlowPage(ui, now=Clock()).submit_for_quote(
         "Make 2 images.", expect_generation=True, timeout_s=240.0)
-    assert turn.quote is None and turn.free_ask is not None and turn.free_ask.count == 2
+    assert turn.quote is None and turn.chat_ask is not None and turn.chat_ask.count == 2
     assert not turn.generating
+
+
+PRICED_ASKED = ("I will generate 1 video using Veo 3.1 - Lite. Generating 1 video will cost 10 "
+                "credits. Do you want to proceed?")
+
+
+async def test_a_priced_chat_question_is_a_chat_quote_and_no_declines_it(fake_ui):
+    ui = fake_ui({"StreamChat": [chat(stream()), chat(stream())]},
+                 enabled={("radio", "Reject"): [[False]]},  # no card in the chat
+                 texts={PROMPT_EDITOR: ["Make a video.", "no"], AGENT_MESSAGE: [PRICED_ASKED]})
+    page = FlowPage(ui, now=Clock())
+    turn = await page.submit_for_quote("Make a video.", timeout_s=60.0)
+    assert turn.quote == Quote(1, "video", 10) and turn.quote_source == "chat"
+    assert await page.reject() == 1
+    assert ui.ops[-2:] == [("type", PROMPT_EDITOR, "no"), ("key", "Enter")]
+    assert not any(op[0] == "activate" for op in ui.ops)  # no card to press
+
+
+async def test_saying_yes_needs_a_question_waiting(fake_ui):
+    from aistudio.exceptions import BrowserError
+
+    page = FlowPage(fake_ui({}), now=Clock())
+    with pytest.raises(BrowserError):
+        await page.say_yes_and_follow(count=1, credits=10, timeout_s=5, kind="video")
+    assert not page.started
