@@ -128,6 +128,10 @@ FLOW_AGENT = "Flow Agent"
 SIDE_PANEL = "Use side panel"
 AGENT_POLLS = 6  # x 500 ms for the prompt box's controls after the editor shows
 ACCOUNT_POLLS = 6  # x 500 ms for "Account details" on the home page before opening a project
+# Live 2026-12-04: Image defaults has no aspect radios; a menu button "Aspect ratio: 16:9" opens
+# menuitemradio items ("1:1 Profile", "16:9 Widescreen", ...). Video defaults keep the radios.
+ASPECT_MENU = re.compile(r"^Aspect ratio: ")
+ASPECT_ITEM_ROLE = "menuitemradio"
 INGREDIENTS = "Add ingredients to the prompt box"
 UPLOAD_MEDIA = "Upload media"
 AGREE = "I agree"  # Flow's "Rights to use this image" dialog
@@ -304,6 +308,14 @@ class FlowOutcome:
 
 def _aspect_name(aspect: str) -> re.Pattern[str]:
     return re.compile(rf"(^|\s){re.escape(aspect)}$")
+
+
+def _aspect_menu(aspect: str) -> re.Pattern[str]:
+    return re.compile(rf"^Aspect ratio: {re.escape(aspect)}$")
+
+
+def _aspect_item(aspect: str) -> re.Pattern[str]:
+    return re.compile(rf"^{re.escape(aspect)}(?:\s|$)")
 
 
 def _count_name(count: int) -> re.Pattern[str]:
@@ -495,8 +507,12 @@ class FlowPage:
         await self._ui.activate("button", DEFAULTS_ROW[kind])
         await self._ui.pause(1000)
         model = re.compile(rf"(?:^|\s){re.escape(wanted.model)}(?:\s+Leaving\b.*)?$")
-        for name, by_event in ((model, True), (_aspect_name(wanted.aspect), False),
-                               (_count_name(wanted.count), False)):
+        menu = await self._ui.visible("button", ASPECT_MENU)  # image aspect, live 2026-12-04
+        aspect = None if menu else _aspect_name(wanted.aspect)
+        for name, by_event in ((model, True), (aspect, False), (_count_name(wanted.count), False)):
+            if name is None:
+                await self._choose_aspect_menu(kind, wanted.aspect)
+                continue
             if await self._ui.checked("radio", name):
                 continue
             async with self._ui.responses(marker=FLOW_RPC) as log:
@@ -508,6 +524,20 @@ class FlowPage:
             if saved is None or saved.status >= 400:
                 raise BrowserError(f"Flow did not save the {kind} settings",
                                    hint="re-run; if it persists, the Flow UI changed")
+
+    async def _choose_aspect_menu(self, kind: str, aspect: str) -> None:
+        """Image defaults (live 2026-12-04): the aspect is a menu button, "Aspect ratio: 16:9",
+        whose items are radios ("1:1 Profile"); a choice is saved at once, like the radios."""
+        if await self._ui.visible("button", _aspect_menu(aspect)):
+            return
+        await self._ui.activate("button", ASPECT_MENU)
+        await self._ui.pause(1000)
+        async with self._ui.responses(marker=FLOW_RPC) as log:
+            await self._ui.dispatch_click(ASPECT_ITEM_ROLE, _aspect_item(aspect))
+            saved = await log.next(SAVE_METHOD, timeout_s=SAVE_TIMEOUT_S)
+        if saved is None or saved.status >= 400:
+            raise BrowserError(f"Flow did not save the {kind} settings",
+                               hint="re-run; if it persists, the Flow UI changed")
 
     async def _choose_tune(self, kind: str, wanted: Defaults) -> None:
         """The older tune panel (open): pick everything, then Save."""

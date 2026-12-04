@@ -1537,3 +1537,13 @@ made-up bodies of the same shape (`prompt_wire` in `tests/conftest.py`).
   switch can be turned off again (how the probe left the page).
 - aistudio now switches the agent on and opens the side panel before reading settings or
   starting a session; with the side panel already open it does nothing new.
+- **Image defaults lost the aspect radios (same day).** The "Image defaults" page now has
+  radiogroup "Model", a menu button **"Aspect ratio: 16:9"** (`aria-haspopup="menu"`), the
+  "x1"–"x4" toggles and Thinking level ("Low", "Medium", "High"). The menu's items are
+  `menuitemradio`: "8:1 Wide banner", "4:1 Panoramic", "21:9 Cinematic", "16:9 Widescreen",
+  "3:2 Photo", "4:3 TV", "5:4 Print", "1:8 Skyscraper", "1:4 Tall banner", "9:16 Stories",
+  "2:3 Poster", "3:4 Portrait", "4:5 Social", "1:1 Profile". "Video defaults" still has the
+  "16:9"/"9:16" radios. `flow image --aspect 1:1` waited for a "1:1" radio and failed, and
+  so did restoring 16:9. aistudio now opens the menu and clicks the item; a free probe set
+  1:1 x1 and restored 16:9 x2, each choice saved by one `Kcr7Ub` as before. aistudio still
+  offers only the five older image ratios.
