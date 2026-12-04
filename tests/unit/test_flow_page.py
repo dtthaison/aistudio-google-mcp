@@ -269,6 +269,33 @@ async def test_apply_defaults_in_the_list_picks_what_differs_and_saves_each_choi
                                                ("activate", "button", TUNE))]
 
 
+async def test_image_aspect_is_picked_from_the_aspect_menu(fake_ui):
+    # Live 2026-12-04: Image defaults has no aspect radios; "Aspect ratio: 16:9" opens a menu
+    # of menuitemradio items ("1:1 Profile"). Each choice still saves at once (Kcr7Ub).
+    ui = fake_ui({"Kcr7Ub": [SAVED, SAVED]},
+                 visible={**GEAR, ("button", r"^Aspect ratio: "): [True],
+                          ("button", r"^Aspect ratio: 1:1$"): [False, True]},
+                 inner={IMAGE_ROW: ["image Image defaults \U0001f34c Nano Banana 2.1, 1:1, "
+                                    "1 output arrow_forward"]},
+                 checks={model_radio("Nano Banana 2.1"): [True], ("radio", r"^x1$", 0): [False],
+                         ALWAYS: [True]},
+                 url=f"https://flow.google.com/project/{PID}")
+    await FlowPage(ui).apply_defaults("image", Defaults("Nano Banana 2.1", "1:1", 1))
+    ops = ui.ops
+    menu = ops.index(("activate", "button", r"^Aspect ratio: ", 0))
+    assert ops[menu + 1] == ("dispatch", "menuitemradio", r"^1:1(?:\s|$)")
+    assert ops.index(("activate", "radio", r"^x1$", 0)) > menu  # the count after the aspect
+    assert not [op for op in ops if op[1:3] == ("radio", r"(^|\s)1:1$")]  # no aspect radio
+
+
+def test_an_aspect_item_matches_its_ratio_only():
+    from aistudio._flow.page import _aspect_item
+
+    assert _aspect_item("1:1").search("1:1 Profile")
+    assert not _aspect_item("1:1").search("21:9 Cinematic")
+    assert not _aspect_item("1:1").search("1:16")
+
+
 def test_the_model_radio_matches_its_leaving_note_but_not_a_longer_name():
     pattern = re.compile(model_radio("Nano Banana 2.1")[1])
     assert pattern.search("\U0001f34c Nano Banana 2.1")
@@ -300,8 +327,11 @@ async def test_list_settings_that_do_not_take_effect_are_an_error(fake_ui):
     assert "did not take effect" in info.value.message
 
 
+ACCOUNT_SHOWN = {("button", "Account details"): [True]}
+
+
 async def test_credits_from_the_account_menu(fake_ui):
-    ui = fake_ui(texts={"body": ["Son 1,040 Google Flow credits Upgrade"]})
+    ui = fake_ui(texts={"body": ["Son 1,040 Google Flow credits Upgrade"]}, visible=ACCOUNT_SHOWN)
     assert await FlowPage(ui).credits() == 1040
 
 
@@ -511,9 +541,10 @@ async def test_the_last_permission_in_a_stream_is_the_quote(fake_ui):
 
 async def test_credits_wait_for_the_account_menu(fake_ui):
     # Live: one read found the menu still empty; the next run read 1,030.
-    ui = fake_ui(texts={"body": ["", "Loading", "movie 1,030 Google Flow credits Upgrade"]})
+    ui = fake_ui(texts={"body": ["", "Loading", "movie 1,030 Google Flow credits Upgrade"]},
+                 visible=ACCOUNT_SHOWN)
     assert await FlowPage(ui).credits() == 1030
-    ui = fake_ui(texts={"body": [""]})
+    ui = fake_ui(texts={"body": [""]}, visible=ACCOUNT_SHOWN)
     assert await FlowPage(ui).credits() is None
 
 

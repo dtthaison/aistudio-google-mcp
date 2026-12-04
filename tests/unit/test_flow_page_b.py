@@ -11,6 +11,7 @@ from aistudio._flow.page import (
     LAST_CLIP_SELECTED,
     FlowPage,
 )
+from aistudio.exceptions import NotFoundError
 from tests.unit.test_flow_page import PID, Clock, poll
 from tests.unit.test_flow_rows import CREATED, MEDIA, batch, record
 
@@ -423,3 +424,53 @@ async def test_a_closed_window_passes_through_the_label_reads(fake_ui):
                  lambda p: p.extend_label_in_scene(PID, "s7", LAST_PROMPT, clips=3)):
         with pytest.raises(WindowClosedError):
             await read(FlowPage(Closed()))
+
+
+# Live 2026-12-04: Flow's home page lost "Account details"; only a project page has it.
+async def test_credits_open_a_project_when_the_home_page_has_no_account_menu(fake_ui):
+    payload = [[["p1", ["aistudio", None, [1, 0]]]]]
+    ui = fake_ui({"UpteDb": [CapturedResponse("UpteDb", 200, batch("UpteDb", payload), "")]},
+                 texts={"body": ["movie 642 Google Flow credits Resets Dec 10"]})
+    assert await FlowPage(ui).credits() == 642
+    gotos = [op[1] for op in ui.ops if op[0] == "goto"]
+    assert gotos == ["https://flow.google.com/", "https://flow.google.com/project/p1"]
+    assert ("activate", "button", "Account details", 0) in ui.ops
+
+
+async def test_credits_say_so_when_there_is_no_project_to_open(fake_ui):
+    ui = fake_ui({"UpteDb": [CapturedResponse("UpteDb", 200, batch("UpteDb", [[]]), "")]})
+    with pytest.raises(NotFoundError) as info:
+        await FlowPage(ui).credits()
+    assert "flow project create" in (info.value.hint or "")
+
+
+# Live 2026-12-04: the prompt box can be the plain generator with a "Flow Agent" switch (off);
+# switched on, the agent shows inline with "Use side panel", which gives the 2026-11-23 panel.
+AGENT_OFF = {("button", "Use side panel"): [False, True],
+             ("button", "Flow Agent"): [True],
+             ("button", "Agent settings"): [False, True],
+             ("button", "Start new session"): [False],
+             ("button", "Open session history"): [True]}
+
+
+async def test_new_session_switches_the_agent_on_and_opens_the_side_panel(fake_ui):
+    ui = fake_ui(visible=AGENT_OFF)
+    await FlowPage(ui).new_session()
+    assert ui.ops == [("activate", "button", "Flow Agent", 0),
+                      ("activate", "button", "Use side panel", 0),
+                      ("activate", "button", "Open session history", 0),
+                      ("activate", "button", "Create new session", 0)]
+
+
+async def test_settings_open_the_agents_list_once_the_agent_is_on(fake_ui):
+    ui = fake_ui(visible=AGENT_OFF)
+    assert await FlowPage(ui)._open_settings() is True
+    assert ui.ops == [("activate", "button", "Flow Agent", 0),
+                      ("activate", "button", "Use side panel", 0),
+                      ("activate", "button", "Agent settings", 0)]
+
+
+async def test_the_side_panel_already_open_is_left_alone(fake_ui):
+    ui = fake_ui(visible={("button", "Agent settings"): [True]})
+    assert await FlowPage(ui)._open_settings() is True
+    assert ui.ops == [("activate", "button", "Agent settings", 0)]

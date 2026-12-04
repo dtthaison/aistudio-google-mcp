@@ -119,6 +119,19 @@ SESSION_HISTORY = "Open session history"  # 2026-11-23 header: history, Agent se
 CREATE_SESSION = "Create new session"  # the history list's button (after "Back")
 EXPAND = "Expand"  # a collapsed prompt box hides "Start new session" (live)
 ACCOUNT = "Account details"
+# Live 2026-12-04 (findings "Flow Agent switch"): the home page lost "Account details" (only a
+# project page has it), and a project's prompt box can be the plain generator, with a "Flow
+# Agent" switch (aria-pressed) instead of the agent's controls. Switched on, the agent shows
+# inline ("Describe your goal", "Agent settings", "Use side panel"); "Use side panel" gives the
+# 2026-11-23 panel ("Open session history", "Agent settings", "Close"). Both choices persist.
+FLOW_AGENT = "Flow Agent"
+SIDE_PANEL = "Use side panel"
+AGENT_POLLS = 6  # x 500 ms for the prompt box's controls after the editor shows
+ACCOUNT_POLLS = 6  # x 500 ms for "Account details" on the home page before opening a project
+# Live 2026-12-04: Image defaults has no aspect radios; a menu button "Aspect ratio: 16:9" opens
+# menuitemradio items ("1:1 Profile", "16:9 Widescreen", ...). Video defaults keep the radios.
+ASPECT_MENU = re.compile(r"^Aspect ratio: ")
+ASPECT_ITEM_ROLE = "menuitemradio"
 INGREDIENTS = "Add ingredients to the prompt box"
 UPLOAD_MEDIA = "Upload media"
 AGREE = "I agree"  # Flow's "Rights to use this image" dialog
@@ -297,6 +310,14 @@ def _aspect_name(aspect: str) -> re.Pattern[str]:
     return re.compile(rf"(^|\s){re.escape(aspect)}$")
 
 
+def _aspect_menu(aspect: str) -> re.Pattern[str]:
+    return re.compile(rf"^Aspect ratio: {re.escape(aspect)}$")
+
+
+def _aspect_item(aspect: str) -> re.Pattern[str]:
+    return re.compile(rf"^{re.escape(aspect)}(?:\s|$)")
+
+
 def _count_name(count: int) -> re.Pattern[str]:
     return re.compile(rf"^x{count}$")
 
@@ -401,7 +422,27 @@ class FlowPage:
                      "command again makes another project") from exc
         return project_id
 
+    async def _agent_panel(self) -> None:
+        """Make the prompt box the agent's side panel: switch "Flow Agent" on and move it to the
+        side panel when the page shows the plain generator or the inline agent (2026-12-04)."""
+        for _ in range(AGENT_POLLS):
+            if await self._ui.visible("button", SIDE_PANEL, exact=True):
+                break
+            if (await self._ui.visible("button", FLOW_AGENT, exact=True)
+                    and not await self._ui.visible("button", AGENT_SETTINGS, exact=True)):
+                await self._ui.activate("button", FLOW_AGENT, exact=True)
+                await self._ui.pause(1500)
+                continue
+            if await self._ui.visible("button", AGENT_SETTINGS, exact=True):
+                return  # the side panel already, or the older layouts
+            await self._ui.pause(500)
+        else:
+            return
+        await self._ui.activate("button", SIDE_PANEL, exact=True)
+        await self._ui.pause(1500)
+
     async def new_session(self) -> None:
+        await self._agent_panel()
         if (not await self._ui.visible("button", NEW_SESSION, exact=True)
                 and await self._ui.visible("button", EXPAND, exact=True)):
             await self._ui.activate("button", EXPAND, exact=True)
@@ -448,6 +489,7 @@ class FlowPage:
     async def _open_settings(self) -> bool:
         """Open the agent's settings. True: the list with a row per kind (Agent settings); False:
         the older tune panel, opened by the prompt box's "Settings"."""
+        await self._agent_panel()
         for _ in range(AGENT_SETTINGS_POLLS):
             if await self._ui.visible("button", AGENT_SETTINGS, exact=True):
                 await self._ui.activate("button", AGENT_SETTINGS, exact=True)
@@ -465,8 +507,12 @@ class FlowPage:
         await self._ui.activate("button", DEFAULTS_ROW[kind])
         await self._ui.pause(1000)
         model = re.compile(rf"(?:^|\s){re.escape(wanted.model)}(?:\s+Leaving\b.*)?$")
-        for name, by_event in ((model, True), (_aspect_name(wanted.aspect), False),
-                               (_count_name(wanted.count), False)):
+        menu = await self._ui.visible("button", ASPECT_MENU)  # image aspect, live 2026-12-04
+        aspect = None if menu else _aspect_name(wanted.aspect)
+        for name, by_event in ((model, True), (aspect, False), (_count_name(wanted.count), False)):
+            if name is None:
+                await self._choose_aspect_menu(kind, wanted.aspect)
+                continue
             if await self._ui.checked("radio", name):
                 continue
             async with self._ui.responses(marker=FLOW_RPC) as log:
@@ -478,6 +524,20 @@ class FlowPage:
             if saved is None or saved.status >= 400:
                 raise BrowserError(f"Flow did not save the {kind} settings",
                                    hint="re-run; if it persists, the Flow UI changed")
+
+    async def _choose_aspect_menu(self, kind: str, aspect: str) -> None:
+        """Image defaults (live 2026-12-04): the aspect is a menu button, "Aspect ratio: 16:9",
+        whose items are radios ("1:1 Profile"); a choice is saved at once, like the radios."""
+        if await self._ui.visible("button", _aspect_menu(aspect)):
+            return
+        await self._ui.activate("button", ASPECT_MENU)
+        await self._ui.pause(1000)
+        async with self._ui.responses(marker=FLOW_RPC) as log:
+            await self._ui.dispatch_click(ASPECT_ITEM_ROLE, _aspect_item(aspect))
+            saved = await log.next(SAVE_METHOD, timeout_s=SAVE_TIMEOUT_S)
+        if saved is None or saved.status >= 400:
+            raise BrowserError(f"Flow did not save the {kind} settings",
+                               hint="re-run; if it persists, the Flow UI changed")
 
     async def _choose_tune(self, kind: str, wanted: Defaults) -> None:
         """The older tune panel (open): pick everything, then Save."""
@@ -1491,7 +1551,21 @@ class FlowPage:
         return media_id
 
     async def credits(self) -> int | None:
-        await self._ui.goto(HOME_URL)
+        async with self._ui.responses(marker=FLOW_RPC) as log:
+            await self._ui.goto(HOME_URL)
+            for _ in range(ACCOUNT_POLLS):
+                if await self._ui.visible("button", ACCOUNT, exact=True):
+                    break
+                await self._ui.pause(500)
+            else:  # live 2026-12-04: only a project page has the account menu
+                listed = await log.next("UpteDb", timeout_s=30.0)
+                found = (decode_projects(decode_batch(listed.text).get("UpteDb"))
+                         if listed is not None else [])
+                if not found:
+                    raise NotFoundError("Flow shows the account menu only inside a project, "
+                                        "and this account has none",
+                                        hint="make one: aistudio flow project create TITLE")
+                await self._ui.goto(PROJECT_URL.format(id=found[0].id))
         await self._ui.activate("button", ACCOUNT, exact=True)
         match = None
         for _ in range(CREDIT_POLLS):  # the menu can open before it shows the count (live)

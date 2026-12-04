@@ -1512,3 +1512,38 @@ made-up bodies of the same shape (`prompt_wire` in `tests/conftest.py`).
   file is JPEG data (the `.png` name draws the existing extension warning). Without `--count`
   the project's default of 2 outputs makes `-o FILE` an error ("2 outputs need -o to be an
   existing folder") before anything is sent.
+
+## Flow Agent switch and the account menu (2026-12-04; free probes, one free `flow credits`)
+
+- **The home page lost "Account details".** Its top bar now holds Flow Music, Flow TV, "Product
+  help" and "More options" (About Flow, Learn Flow, feedback, legal, privacy, "Delete all
+  projects": no credits). `flow credits` waited 30 s for the button and failed with "button
+  'Account details' not found". A project page still has it: a `div[role=button]` named
+  "Account details" whose panel reads "642 Google Flow credits Resets Dec 10 at 9:06 AM", so
+  `credits` now opens the first project from the home page's `UpteDb` list when the home page
+  shows no menu (and says so when the account has no project).
+- **A project's prompt box can be the plain generator.** The box read "What do you want to
+  create?" with "Add ingredients to the prompt box", "Settings trigger" (🍌 Nano Banana 2.1 x2),
+  a **"Flow Agent"** switch (`aria-pressed="false"`, icon `spark_off`) and "Start generation";
+  no "Agent settings" and no session buttons. `flow image` then fell back to the older tune
+  path and failed with "the page did not show what aistudio expected in time" before any
+  upload or generation.
+- Switching "Flow Agent" on shows the agent inline: an onboarding note ("Your agent is
+  active!"), "Hey <first name>, what do you want to create?", **"Use side panel"**, the box "Describe
+  your goal", "Agent settings" and the switch (pressed). "Use side panel" moves it into the
+  2026-11-23 side panel ("Untitled session", "Open session history", "Agent settings",
+  "Close", suggestion chips, box "What do you want to create?"), and the switch disappears.
+  The side panel survives a reload. "Close" on the panel returns to the inline box, and the
+  switch can be turned off again (how the probe left the page).
+- aistudio now switches the agent on and opens the side panel before reading settings or
+  starting a session; with the side panel already open it does nothing new.
+- **Image defaults lost the aspect radios (same day).** The "Image defaults" page now has
+  radiogroup "Model", a menu button **"Aspect ratio: 16:9"** (`aria-haspopup="menu"`), the
+  "x1"–"x4" toggles and Thinking level ("Low", "Medium", "High"). The menu's items are
+  `menuitemradio`: "8:1 Wide banner", "4:1 Panoramic", "21:9 Cinematic", "16:9 Widescreen",
+  "3:2 Photo", "4:3 TV", "5:4 Print", "1:8 Skyscraper", "1:4 Tall banner", "9:16 Stories",
+  "2:3 Poster", "3:4 Portrait", "4:5 Social", "1:1 Profile". "Video defaults" still has the
+  "16:9"/"9:16" radios. `flow image --aspect 1:1` waited for a "1:1" radio and failed, and
+  so did restoring 16:9. aistudio now opens the menu and clicks the item; a free probe set
+  1:1 x1 and restored 16:9 x2, each choice saved by one `Kcr7Ub` as before. aistudio still
+  offers only the five older image ratios.
