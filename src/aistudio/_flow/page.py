@@ -232,6 +232,7 @@ CREDIT_POLLS = 8  # x 800 ms for the account menu to show the credits
 TILE_RELOADS = 4  # reloads to wait for a new upload's tile (the list can lag the upload)
 TILE_POLLS = 8  # x 1 s per reload
 REJECT_ROUNDS = 5  # waiting requests rejected per call, at most
+CHAT_YES, CHAT_NO = "yes", "no"  # answers to a question Flow asks in chat text (2026-12-04)
 REJECT_WAIT_POLLS = 10  # x 500 ms for a just-quoted request to show its radios
 REJECT_REPLY_TIMEOUT_S = 60.0  # the agent's reply to a Reject (~24 s live)
 STITCH_FAILURES = 5  # failed polls in a row (an expired session, say) before giving up
@@ -276,6 +277,41 @@ class AgentTurn:
     # "stream": Flow's structured request; "page": no reply was read, so the quote is Flow's own
     # question in the permission card (findings, "Flow's chat moved to a WebChannel")
     quote_source: str = "stream"
+    chat_ask: ChatAsk | None = None  # Flow asked in chat text: "Do you want to proceed?"
+
+
+@dataclass(frozen=True)
+class ChatAsk:
+    """Flow's agent asking in chat text, with no permission card (live 2026-12-04): "I will
+    generate 2 images using Nano Banana 2.1 in 3:4 aspect ratio, ... Generating 2 images will
+    cost 0 credits (Free). Do you want to proceed?". A question with a price becomes the turn's
+    quote (``quote_source`` "chat"), checked against --max-credits like Flow's card."""
+    count: int
+    kind: str  # "image" or "video"
+    model: str | None
+    aspect: str | None
+    credits: int = 0
+
+
+_CHAT_ASK = re.compile(r"Generating (\d+) (image|video)s? will cost ([\d,]+) credits?\b[^?]*?"
+                       r"Do you want to proceed\?", re.I)
+_CHAT_ASK_PLAN = re.compile(r"I will generate \d+ (?:\S+ )?(?:image|video)s? using (.+?)"
+                            r"(?: in (\d+:\d+) aspect ratio)?(?:,|\.(?:\s|$)| to | with )", re.I)
+
+
+def chat_ask(text: str) -> ChatAsk | None:
+    """The last "will cost N credits ... Do you want to proceed?" in an agent message, or
+    None."""
+    asks = list(_CHAT_ASK.finditer(text))
+    if not asks:
+        return None
+    last = asks[-1]
+    plans = list(_CHAT_ASK_PLAN.finditer(text, 0, last.start()))
+    plan = plans[-1] if plans else None
+    return ChatAsk(int(last.group(1)), last.group(2).lower(),
+                   plan.group(1).strip() if plan else None,
+                   plan.group(2) if plan else None,
+                   int(last.group(3).replace(",", "")))
 
 
 @dataclass(frozen=True)
@@ -385,6 +421,7 @@ class FlowPage:
         self._last_probe: list[str] | None = None  # the card probe last logged (-vv)
         self.paid_media: list[str] = []  # media ids of the approved job, as soon as seen
         self.started = False  # Start was pressed: from here on, failures may have spent
+        self._chat_asked = False  # Flow's chat waits for a typed yes/no (no card to press)
 
     async def open_project(self, project_id: str) -> None:
         await self._ui.goto(PROJECT_URL.format(id=project_id))
@@ -576,6 +613,7 @@ class FlowPage:
         ``attached`` and ``characters``: the media and character ids attached to this message, in
         order. A page-read quote verifies them in the chat request's body (``_quote_on_page``).
         """
+        self._chat_asked = False  # a new message answers (or drops) any earlier question
         async with self._ui.responses(marker=CHAT_RPC, fetch_bodies=True,
                                       watch=(CHANNEL_RPC,)) as log:
             await self._ui.type_text(PROMPT_EDITOR, text)
@@ -622,6 +660,15 @@ class FlowPage:
                     return AgentTurn(await self._ui.text_of(AGENT_MESSAGE), None,
                                      tuple(sent_characters(body)), tuple(sent_media(body)),
                                      tuple(generated))
+                text = await self._ui.text_of(AGENT_MESSAGE)
+                asked = chat_ask(text)
+                if asked is not None:  # live 2026-12-04: it waits for a "yes" in the chat
+                    self._chat_asked = True
+                    priced = (Quote(asked.count, asked.kind, asked.credits) if asked.credits
+                              else None)
+                    return AgentTurn(text, priced, tuple(sent_characters(body)),
+                                     tuple(sent_media(body)), chat_ask=asked,
+                                     quote_source="chat" if priced else "stream")
                 if not expect_generation:
                     deadline = min(deadline, self._now() + REPLY_GRACE_S)
         # A reply is captured only when its stream ends (live: ~47 s for free images): an open
@@ -777,11 +824,18 @@ class FlowPage:
         Answered requests keep disabled radios, so the first "Reject" on the page can be an old
         one (live). With ``expect`` (a quote was just read) the request may render a moment
         after the stream, so wait for it before concluding there is nothing to reject."""
+        pressed = 0
+        if self._chat_asked:  # the question is plain chat text: decline it the same way
+            async with self._ui.responses(marker=CHAT_RPC) as log:
+                await self._send_chat(CHAT_NO)
+                self._chat_asked = False
+                await log.next(CHAT_METHOD, timeout_s=REJECT_REPLY_TIMEOUT_S)
+            pressed, expect = 1, False
         for _ in range(REJECT_WAIT_POLLS if expect else 0):
             if any(await self._ui.enabled("radio", REJECT)):
                 break
             await self._ui.pause(500)
-        pressed = 0
+        cards = 0
         # Each Reject starts an agent turn ("I've cancelled…", ~24 s live). Wait for its reply:
         # left unfinished, Flow gave it as the answer to the next run's prompt (2026-11-02).
         async with self._ui.responses(marker=CHAT_RPC) as log:
@@ -792,13 +846,36 @@ class FlowPage:
                     break
                 await self._ui.activate("radio", REJECT, exact=True, nth=waiting[0])
                 await self._ui.pause(1000)
-                pressed += 1
+                cards += 1
             else:
                 raise BrowserError("Flow still shows a waiting request after Reject",
                                    hint="press Reject on it in Flow, never Approve")
-            for _ in range(pressed):
+            for _ in range(cards):
                 await log.next(CHAT_METHOD, timeout_s=REJECT_REPLY_TIMEOUT_S)
-        return pressed
+        return pressed + cards
+
+    async def _send_chat(self, text: str) -> None:
+        await self._ui.type_text(PROMPT_EDITOR, text)
+        await self._wait_for_prompt(PROMPT_EDITOR, text)
+        await self._ui.key("Enter")
+
+    async def say_yes_and_follow(self, *, count: int, credits: int, timeout_s: float,
+                                 kind: str, known: set[str] | frozenset[str] = frozenset()
+                                 ) -> FlowOutcome:
+        """Answer Flow's plain-text question (no card) with yes, then follow the paid job, like
+        ``approve_and_follow``. Only after a turn whose chat question quoted ``credits``."""
+        if not self._chat_asked:
+            raise BrowserError("Flow has no question waiting in its chat; nothing was spent",
+                               hint="re-run to get a fresh quote")
+        error_tiles = await self._ui.count(ERROR_TILE)
+        async with self._ui.responses(marker=FLOW_RPC) as log:
+            since = self._clock()
+            self.started = True
+            await self._send_chat(CHAT_YES)
+            self._chat_asked = False
+            log_debug("answered Flow's chat question (%d credits) with yes", credits)
+            return await self._follow(log, count, timeout_s, kind, since, exclude=known,
+                                      error_tiles=error_tiles)
 
     async def approve_and_follow(self, *, count: int, credits: int, timeout_s: float,
                                  kind: str, known: set[str] | frozenset[str] = frozenset()

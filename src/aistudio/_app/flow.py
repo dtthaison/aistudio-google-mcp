@@ -76,6 +76,8 @@ _PROJECT = re.compile(r"(?:project/)?([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-
 QUOTE_TIMEOUT_S = 90.0  # a paid run: Flow's agent replies with its quote
 # Said when the quote was read from Flow's permission card, not from its structured request
 # (findings, "Flow's chat moved to a WebChannel"): the same checks ran on it.
+CHAT_QUOTE_NOTE = ("Flow asked in its chat text, with no Approve card; the price in that question "
+                   "was checked like a quote, and aistudio answers it by typing yes or no")
 PAGE_QUOTE_NOTE = ("no structured reply from Flow was read (its chat is a WebChannel whose reply "
                    "never ends), so the price was read from its permission card on the page; its "
                    "count, kind, cost and attachments were checked the same way")
@@ -219,6 +221,10 @@ async def flow_generate(
                 aspect=aspect), expect_generation=kind == "image",  # images: free models only
                 timeout_s=FREE_REPLY_TIMEOUT_S if kind == "image" else QUOTE_TIMEOUT_S,
                 attached=attached_ids, characters=[c.id for c in chosen])
+            if turn.chat_ask is not None and turn.quote is None and kind == "image":
+                turn = await _say_yes_to_free(page, turn, wanted)
+                warnings.append(f"Flow asked before generating ({wanted.count} {kind}(s) for 0 "
+                                "credits); it matched the request, so aistudio said yes")
             if (turn.quote is None and not turn.generated and turn.generating
                     and kind == "image"):
                 found = await _made_in_project(page, project_id, existing | set(attached_ids),
@@ -270,6 +276,8 @@ async def flow_generate(
             if turn.quote is None:  # a free model: Flow generated without asking (live)
                 free = await _free_run(page, turn, kind, wanted.count, flow_model, aspect,
                                        attached_ids, [c.id for c in chosen])
+                if any("aistudio said yes" in w for w in warnings):  # it did ask, for 0 credits
+                    free[1][:] = [n for n in free[1] if not n.startswith("Flow generated without")]
                 waiting = await _reject_noting(page, expect=False)  # a later ask for the rest
                 if waiting:
                     free[1].append(waiting)
@@ -294,6 +302,9 @@ async def flow_generate(
                 if turn.quote_source == "page":  # same checks below; only the source differs
                     source = {"quote_source": "page"}
                     warnings.append(PAGE_QUOTE_NOTE)
+                elif turn.quote_source == "chat":  # Flow asked in chat text, with no card
+                    source = {"quote_source": "chat"}
+                    warnings.append(CHAT_QUOTE_NOTE)
                 decision, wrong = decide(turn.quote, parse_plan(turn.text), expect, max_credits)
                 if decision is Decision.QUOTE_ONLY:
                     # Declined in Flow too: a waiting request could later be approved there with
@@ -323,7 +334,9 @@ async def flow_generate(
                                                           f"to accept", waiting))
                 else:
                     try:
-                        outcome = await page.approve_and_follow(
+                        answer = (page.say_yes_and_follow if turn.quote_source == "chat"
+                                  else page.approve_and_follow)  # chat: no card, a typed yes
+                        outcome = await answer(
                             count=wanted.count, credits=turn.quote.credits, timeout_s=timeout_s,
                             kind=kind, known=existing | set(attached_ids))  # not our uploads
                     except Exception as exc:
@@ -427,6 +440,42 @@ async def _made_in_project(page: Any, project_id: str, known: set[str],
         if new and all(_listed_done(m) for m in new):
             return [Generated(m.media_id, "success", "image", None, None) for m in new]
     return []
+
+
+FREE_YES = "yes"  # the reply Flow's plain-text question waits for (live 2026-12-04)
+
+
+def _chat_ask_problem(asked: Any, wanted: Defaults) -> str | None:
+    """Why a 0-credit question must not be answered yes: it plans something else."""
+    if asked.count != wanted.count:
+        return f"it plans {asked.count} images, not {wanted.count}"
+    if asked.model is not None and asked.model.removeprefix("🍌").strip() != wanted.model:
+        return f"it plans {asked.model}, not {wanted.model}"
+    if asked.aspect is not None and asked.aspect != wanted.aspect:
+        return f"it plans {asked.aspect}, not {wanted.aspect}"
+    return None
+
+
+async def _say_yes_to_free(page: Any, turn: Any, wanted: Defaults) -> Any:
+    """Answer Flow's plain-text "will cost 0 credits (Free). Do you want to proceed?" with yes,
+    only when it plans what was asked for, and follow the generation that the yes starts. The
+    yes carries no attachments, so the asked turn's are kept for the checks after."""
+    problem = _chat_ask_problem(turn.chat_ask, wanted)
+    if problem is not None:
+        waiting = await _reject_noting(page, expect=False)  # answers "no" in the chat
+        raise AgentReplyError(f"Flow asked before a free generation, but {problem}: "
+                              f"{turn.text[-400:]}",
+                              hint=_with_note("aistudio answered no, so nothing was generated or "
+                                              "spent; rephrase the prompt or set --count/--aspect, "
+                                              "then re-run", waiting))
+    answered = await page.submit_for_quote(FREE_YES, expect_generation=True,
+                                           timeout_s=FREE_REPLY_TIMEOUT_S)
+    if answered.chat_ask is not None or answered.quote is not None:
+        waiting = await _reject_noting(page, expect=answered.quote is not None)
+        raise AgentReplyError(f"Flow asked again after aistudio said yes: {answered.text[-400:]}",
+                              hint=_with_note("nothing more was answered; check the chat in Flow",
+                                              waiting))
+    return dataclasses.replace(answered, media=turn.media, characters=turn.characters)
 
 
 async def _free_run(page: Any, turn: Any, kind: str, count: int, flow_model: Any,

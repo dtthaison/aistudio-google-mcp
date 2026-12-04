@@ -665,3 +665,56 @@ async def test_a_new_failed_card_in_the_chat_ends_the_follow(fake_ui):
         count=1, credits=10, timeout_s=600, kind="video")
     assert not outcome.timed_out and outcome.media == []
     assert [(m.media_id, m.error) for m in outcome.failed] == [(MEDIA, "FLOW_SHOWED_FAILED")]
+
+
+# Live 2026-12-04 (screenshot): a free model's agent asks in chat text, with no card.
+FREE_ASKED = ("I will generate 2 images using Nano Banana 2.1 in 3:4 aspect ratio, using the "
+              "attached reference image to guide the character's appearance. Because Nano Banana "
+              "2.1 is your configured default image model, I'll generate the images using Nano "
+              "Banana 2.1. Generating 2 images will cost 0 credits (Free). Do you want to proceed?")
+
+
+def test_a_free_question_gives_count_model_and_aspect():
+    from aistudio._flow.page import ChatAsk, chat_ask
+
+    assert chat_ask(FREE_ASKED) == ChatAsk(2, "image", "Nano Banana 2.1", "3:4")
+    assert chat_ask("Generating 1 image will cost 0 credits (Free). Do you want to proceed?") == (
+        ChatAsk(1, "image", None, None))
+    # a priced question keeps its price (checked against --max-credits); a plain reply is none
+    assert chat_ask("Generating 2 images will cost 1,020 credits. Do you want to proceed?") == (
+        ChatAsk(2, "image", None, None, 1020))
+    assert chat_ask("I've generated it.") is None
+
+
+async def test_a_free_question_ends_the_wait_for_a_generation(fake_ui):
+    ui = fake_ui({"StreamChat": [chat(stream())]},
+                 texts={PROMPT_EDITOR: ["Make 2 images."], AGENT_MESSAGE: [FREE_ASKED]})
+    turn = await FlowPage(ui, now=Clock()).submit_for_quote(
+        "Make 2 images.", expect_generation=True, timeout_s=240.0)
+    assert turn.quote is None and turn.chat_ask is not None and turn.chat_ask.count == 2
+    assert not turn.generating
+
+
+PRICED_ASKED = ("I will generate 1 video using Veo 3.1 - Lite. Generating 1 video will cost 10 "
+                "credits. Do you want to proceed?")
+
+
+async def test_a_priced_chat_question_is_a_chat_quote_and_no_declines_it(fake_ui):
+    ui = fake_ui({"StreamChat": [chat(stream()), chat(stream())]},
+                 enabled={("radio", "Reject"): [[False]]},  # no card in the chat
+                 texts={PROMPT_EDITOR: ["Make a video.", "no"], AGENT_MESSAGE: [PRICED_ASKED]})
+    page = FlowPage(ui, now=Clock())
+    turn = await page.submit_for_quote("Make a video.", timeout_s=60.0)
+    assert turn.quote == Quote(1, "video", 10) and turn.quote_source == "chat"
+    assert await page.reject() == 1
+    assert ui.ops[-2:] == [("type", PROMPT_EDITOR, "no"), ("key", "Enter")]
+    assert not any(op[0] == "activate" for op in ui.ops)  # no card to press
+
+
+async def test_saying_yes_needs_a_question_waiting(fake_ui):
+    from aistudio.exceptions import BrowserError
+
+    page = FlowPage(fake_ui({}), now=Clock())
+    with pytest.raises(BrowserError):
+        await page.say_yes_and_follow(count=1, credits=10, timeout_s=5, kind="video")
+    assert not page.started
