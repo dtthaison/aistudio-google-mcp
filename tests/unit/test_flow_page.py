@@ -300,8 +300,11 @@ async def test_list_settings_that_do_not_take_effect_are_an_error(fake_ui):
     assert "did not take effect" in info.value.message
 
 
+ACCOUNT_SHOWN = {("button", "Account details"): [True]}
+
+
 async def test_credits_from_the_account_menu(fake_ui):
-    ui = fake_ui(texts={"body": ["Son 1,040 Google Flow credits Upgrade"]})
+    ui = fake_ui(texts={"body": ["Son 1,040 Google Flow credits Upgrade"]}, visible=ACCOUNT_SHOWN)
     assert await FlowPage(ui).credits() == 1040
 
 
@@ -511,9 +514,10 @@ async def test_the_last_permission_in_a_stream_is_the_quote(fake_ui):
 
 async def test_credits_wait_for_the_account_menu(fake_ui):
     # Live: one read found the menu still empty; the next run read 1,030.
-    ui = fake_ui(texts={"body": ["", "Loading", "movie 1,030 Google Flow credits Upgrade"]})
+    ui = fake_ui(texts={"body": ["", "Loading", "movie 1,030 Google Flow credits Upgrade"]},
+                 visible=ACCOUNT_SHOWN)
     assert await FlowPage(ui).credits() == 1030
-    ui = fake_ui(texts={"body": [""]})
+    ui = fake_ui(texts={"body": [""]}, visible=ACCOUNT_SHOWN)
     assert await FlowPage(ui).credits() is None
 
 
