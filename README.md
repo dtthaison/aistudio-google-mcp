@@ -187,7 +187,9 @@ aistudio flow image --prompts-file prompts.jsonl -o shots/ -m nano-banana-2.1 --
 - `-m`, `--aspect`, `--count`, `--character` and `--ingredient` apply to every prompt.
   `--ingredient` takes Flow media ids, not local files.
 - **The free Nano Banana 2.1 generates every prompt at once, with no quote and no question.**
-  Count the lines before you run it.
+  Count the lines before you run it. When Flow's agent asks in the chat instead ("will cost 0
+  credits (Free). Do you want to proceed?"), aistudio answers yes only if the question plans
+  the requested count, model and aspect; otherwise it stops and quotes the question.
 - A paid model is quoted for every prompt first, and nothing is spent without `--max-credits`.
   That budget is for the whole batch: if the quotes add up to more, the batch is refused before
   anything is approved.

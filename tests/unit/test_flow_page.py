@@ -665,3 +665,30 @@ async def test_a_new_failed_card_in_the_chat_ends_the_follow(fake_ui):
         count=1, credits=10, timeout_s=600, kind="video")
     assert not outcome.timed_out and outcome.media == []
     assert [(m.media_id, m.error) for m in outcome.failed] == [(MEDIA, "FLOW_SHOWED_FAILED")]
+
+
+# Live 2026-12-04 (screenshot): a free model's agent asks in chat text, with no card.
+FREE_ASKED = ("I will generate 2 images using Nano Banana 2.1 in 3:4 aspect ratio, using the "
+              "attached reference image to guide the character's appearance. Because Nano Banana "
+              "2.1 is your configured default image model, I'll generate the images using Nano "
+              "Banana 2.1. Generating 2 images will cost 0 credits (Free). Do you want to proceed?")
+
+
+def test_a_free_question_gives_count_model_and_aspect():
+    from aistudio._flow.page import FreeAsk, free_ask
+
+    assert free_ask(FREE_ASKED) == FreeAsk(2, "image", "Nano Banana 2.1", "3:4")
+    assert free_ask("Generating 1 image will cost 0 credits (Free). Do you want to proceed?") == (
+        FreeAsk(1, "image", None, None))
+    # a price is never a free question, and neither is a plain reply
+    assert free_ask("Generating 2 images will cost 20 credits. Do you want to proceed?") is None
+    assert free_ask("I've generated it.") is None
+
+
+async def test_a_free_question_ends_the_wait_for_a_generation(fake_ui):
+    ui = fake_ui({"StreamChat": [chat(stream())]},
+                 texts={PROMPT_EDITOR: ["Make 2 images."], AGENT_MESSAGE: [FREE_ASKED]})
+    turn = await FlowPage(ui, now=Clock()).submit_for_quote(
+        "Make 2 images.", expect_generation=True, timeout_s=240.0)
+    assert turn.quote is None and turn.free_ask is not None and turn.free_ask.count == 2
+    assert not turn.generating

@@ -78,6 +78,8 @@ class FakePage:
                                attached=(), characters=()):
         self.expect_generation, self.reply_timeout_s = expect_generation, timeout_s
         self.calls.append(("submit", text))
+        if isinstance(self.turn, list):  # one turn per message, in order
+            return self.turn.pop(0)
         return self.turn
 
     async def reject(self, *, expect=True):
@@ -850,3 +852,39 @@ async def test_an_unfinished_reply_is_a_timeout_not_nothing_spent(logged_in_prof
     assert "had not finished replying" in info.value.message
     assert "check the project in Flow" in info.value.hint
     assert "never Approve" in info.value.hint  # a quote may still arrive (review M7)
+
+
+ASKED = ("I will generate 2 images using Nano Banana 2.1 in 3:4 aspect ratio, using the attached "
+         "image. Generating 2 images will cost 0 credits (Free). Do you want to proceed?")
+
+
+async def test_a_free_question_is_answered_yes_and_followed(logged_in_profile, tmp_path):
+    # Live 2026-12-04: Flow asked in chat text for 0 credits and waited; aistudio waited 240 s
+    # for a generation that only a "yes" starts.
+    from aistudio._flow.page import free_ask
+    from aistudio._flow.rows import Generated
+
+    made = (Generated("g1", "success", "image", "Nano Banana 2.1", "3:4"),
+            Generated("g2", "success", "image", "Nano Banana 2.1", "3:4"))
+    kw, pages, _ = harness(turn=[AgentTurn(ASKED, None, free_ask=free_ask(ASKED)),
+                                 AgentTurn("Here they are.", None, generated=made)],
+                           credit_values=(1010, 1010))
+    (tmp_path / "out").mkdir()
+    result = await flow_generate(logged_in_profile(), "image", "a match girl", count=2,
+                                 aspect="3:4", out=tmp_path / "out", **kw)
+    assert result["status"] == "done" and result["credits_spent"] == 0
+    assert [f["media_id"] for f in result["files"]] == ["g1", "g2"]
+    assert [c for c in pages[0].calls if c[0] == "submit"][-1] == ("submit", "yes")
+    assert any("aistudio said yes" in w for w in result["warnings"])
+    assert not any("without asking" in w for w in result["warnings"])
+
+
+async def test_a_free_question_for_something_else_is_not_answered(logged_in_profile, tmp_path):
+    from aistudio._flow.page import free_ask
+
+    kw, pages, _ = harness(turn=[AgentTurn(ASKED, None, free_ask=free_ask(ASKED))])
+    with pytest.raises(AgentReplyError) as info:
+        await flow_generate(logged_in_profile(), "image", "a match girl", count=1,
+                            out=tmp_path / "x.png", **kw)
+    assert "2 images, not 1" in info.value.message
+    assert ("submit", "yes") not in pages[0].calls

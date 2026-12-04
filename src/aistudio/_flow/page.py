@@ -276,6 +276,38 @@ class AgentTurn:
     # "stream": Flow's structured request; "page": no reply was read, so the quote is Flow's own
     # question in the permission card (findings, "Flow's chat moved to a WebChannel")
     quote_source: str = "stream"
+    free_ask: FreeAsk | None = None  # a free model's plain-text "Do you want to proceed?"
+
+
+@dataclass(frozen=True)
+class FreeAsk:
+    """Flow's agent asking in chat text, with no permission card, before a free generation
+    (live 2026-12-04): "I will generate 2 images using Nano Banana 2.1 in 3:4 aspect ratio, ...
+    Generating 2 images will cost 0 credits (Free). Do you want to proceed?"."""
+    count: int
+    kind: str  # "image" or "video"
+    model: str | None
+    aspect: str | None
+
+
+_FREE_ASK = re.compile(r"Generating (\d+) (image|video)s? will cost 0 credits\b[^?]*?"
+                       r"Do you want to proceed\?", re.I)
+_FREE_ASK_PLAN = re.compile(r"I will generate \d+ (?:image|video)s? using (.+?)"
+                            r"(?: in (\d+:\d+) aspect ratio)?(?:,|\.(?:\s|$)| to | with )", re.I)
+
+
+def free_ask(text: str) -> FreeAsk | None:
+    """The last 0-credit question in an agent message, or None. Only "0 credits" matches: a
+    question with a price is never answered here (that needs Flow's card and --max-credits)."""
+    asks = list(_FREE_ASK.finditer(text))
+    if not asks:
+        return None
+    last = asks[-1]
+    plans = list(_FREE_ASK_PLAN.finditer(text, 0, last.start()))
+    plan = plans[-1] if plans else None
+    return FreeAsk(int(last.group(1)), last.group(2).lower(),
+                   plan.group(1).strip() if plan else None,
+                   plan.group(2) if plan else None)
 
 
 @dataclass(frozen=True)
@@ -622,7 +654,13 @@ class FlowPage:
                     return AgentTurn(await self._ui.text_of(AGENT_MESSAGE), None,
                                      tuple(sent_characters(body)), tuple(sent_media(body)),
                                      tuple(generated))
-                if not expect_generation:
+                if expect_generation:
+                    text = await self._ui.text_of(AGENT_MESSAGE)
+                    asked = free_ask(text)
+                    if asked is not None:  # live 2026-12-04: it waits for a "yes" in the chat
+                        return AgentTurn(text, None, tuple(sent_characters(body)),
+                                         tuple(sent_media(body)), free_ask=asked)
+                else:
                     deadline = min(deadline, self._now() + REPLY_GRACE_S)
         # A reply is captured only when its stream ends (live: ~47 s for free images): an open
         # stream at the deadline may still be generating, so it is never "nothing was spent"
