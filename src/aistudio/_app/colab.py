@@ -22,7 +22,13 @@ from collections.abc import Sequence
 from pathlib import Path
 from typing import Any
 
-from aistudio.exceptions import NotFoundError, SchemaDriftError, ServerError, ValidationError
+from aistudio.exceptions import (
+    AuthError,
+    NotFoundError,
+    SchemaDriftError,
+    ServerError,
+    ValidationError,
+)
 from aistudio.paths import list_profiles
 
 _ACCOUNT = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$")
@@ -183,6 +189,10 @@ _RATE = re.compile(r"^Usage rate:\s*(-?\d+(?:\.\d+)?)/hr\b", re.MULTILINE)
 _ACTIVE = re.compile(r"^Active assignments:\s*(\d+)\b", re.MULTILINE)
 
 
+class _SignInNeeded(Exception):  # noqa: N818 (a signal, not an error users see)
+    """The Colab library wanted an interactive sign-in during a read-only summary."""
+
+
 def colab_usage(account: str) -> dict[str, Any]:
     """Read ACCOUNT's Colab compute-unit balance with ``colab usage`` (free, read-only).
 
@@ -190,9 +200,31 @@ def colab_usage(account: str) -> dict[str, Any]:
     token, the Colab CLI opens a Google sign-in in the browser, which a summary must never do.
     """
     account = colab_account(account)
+    auth, _ = _load_colab()
+    # A stored token whose refresh fails makes the library start an interactive sign-in
+    # (``_run_remote_flow``), which would leave a summary waiting for input: refuse it here.
+    asked: list[bool] = []
+
+    def no_sign_in(*_args: Any, **_kwargs: Any) -> Any:
+        asked.append(True)
+        raise _SignInNeeded
+
+    saved_flow = getattr(auth, "_run_remote_flow", None)
+    auth._run_remote_flow = no_sign_in
     buf = io.StringIO()
-    with contextlib.redirect_stdout(buf):
-        returncode = run_colab(account, ["usage"])
+    try:
+        with contextlib.redirect_stdout(buf):
+            returncode = run_colab(account, ["usage"])
+    except _SignInNeeded:
+        returncode = 1
+    finally:
+        if saved_flow is None:
+            del auth._run_remote_flow
+        else:
+            auth._run_remote_flow = saved_flow
+    if asked:
+        raise AuthError(f"the Colab sign-in for {account!r} has expired",
+                        hint=f"sign in again: aistudio colab --account {account} usage")
     hint = f"re-run `aistudio colab --account {account} usage` to see Colab's own output"
     if returncode != 0:
         raise ServerError(f"colab usage for {account!r} exited with code {returncode}", hint=hint)

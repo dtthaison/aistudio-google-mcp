@@ -86,6 +86,10 @@ async def usage_summary(
     if colab:
         for a in colab_accounts:
             name = a["name"]
+            if a.get("signed_in") is None:  # the keychain could not be read
+                colab_by_name[name] = (None, None, None, "sign-in unknown")
+                signed_in_colab.add(name)
+                continue
             if a.get("signed_in") is not True:
                 continue
             signed_in_colab.add(name)

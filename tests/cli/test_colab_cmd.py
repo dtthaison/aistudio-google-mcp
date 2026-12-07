@@ -258,3 +258,17 @@ def test_each_run_starts_with_a_fresh_colab_client(fake, monkeypatch):
     colab_app.run_colab("a", ["usage"])
     colab_app.run_colab("b", ["usage"])
     assert seen == [None, None]
+
+
+def test_usage_never_starts_a_colab_sign_in(fake):
+    # A stored token whose refresh fails makes the library run an interactive sign-in; the
+    # summary must refuse it instead of waiting for input.
+    def app(args, prog_name):
+        fake.auth._run_remote_flow({"installed": {}})
+        raise SystemExit(0)
+
+    fake.cli.app = app
+    with pytest.raises(AIStudioError) as info:
+        colab_app.colab_usage("work")
+    assert "expired" in info.value.message
+    assert not hasattr(fake.auth, "_run_remote_flow")  # put back as it was

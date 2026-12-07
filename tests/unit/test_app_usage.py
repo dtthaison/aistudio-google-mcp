@@ -219,7 +219,7 @@ async def test_not_signed_in_colab_account_is_never_passed_to_colab_usage():
     assert [r["name"] for r in result["accounts"]] == ["signed", "unknown", "unsigned"]
     by_name = {r["name"]: r for r in result["accounts"]}
     assert by_name["unsigned"]["colab_error"] == "not signed in"
-    assert by_name["unknown"]["colab_error"] == "not signed in"
+    assert by_name["unknown"]["colab_error"] == "sign-in unknown"  # keychain unreadable
 
 
 async def test_flow_false_never_calls_flow_credits_and_colab_false_skips_colab():
