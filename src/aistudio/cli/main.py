@@ -20,6 +20,7 @@ from aistudio.cli import (
     session_cmd,
     spend_cmd,
     status_cmd,
+    usage_cmd,
 )
 from aistudio.cli.state import CliState
 
@@ -61,6 +62,7 @@ cli.add_command(generate_cmd.transcribe_cmd)
 cli.add_command(flow_cmd.flow)
 cli.add_command(spend_cmd.spend)
 cli.add_command(colab_cmd.colab)
+cli.add_command(usage_cmd.usage)
 
 
 def main() -> None:

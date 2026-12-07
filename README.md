@@ -95,6 +95,7 @@ tracks your working copy. `uv tool uninstall aistudio-py` removes it; your sessi
 | Google Flow | `flow tool list/get/export`, `flow tool use` | free (a tool that calls `Flow.generate` needs `--allow-spend`) |
 | Google Flow | `flow tool create/edit` | no credits; a daily limit on tool builds |
 | Spend log | `spend` | free (reads a local file) |
+| Balances | `usage [--no-flow] [--no-colab]` (every account's Flow credits and Colab compute units) | free (opens each logged-in profile's browser one after another for Flow; never opens a Colab sign-in) |
 | Accounts | `login`, `auth check/logout`, `profile create/list/switch/delete` | free |
 | Google Colab | `colab ...` (Google's Colab CLI, one account per profile) | free; `new` and `run` start a VM that uses compute units, only with `--allow-spend` |
 
@@ -122,6 +123,7 @@ aistudio generate music "calm solo piano, slow tempo" -o piano.mp3
 aistudio transcribe talk.m4a -o talk.txt       # one timed line per sentence
 aistudio transcribe talk.m4a --vocabulary "Yuri Handmade" -o talk.txt   # names; plain text
 aistudio flow credits
+aistudio usage                                 # every account's Flow credits and Colab compute units
 aistudio flow video "a red apple rolling on a table" -m veo-3.1-lite --duration 8   # quote only
 aistudio flow video "a red apple rolling on a table" -m veo-3.1-lite --duration 8 --max-credits 10 -o apple.mp4
 aistudio flow music "upbeat lofi beat with soft piano"                 # price only (5 credits)
@@ -261,11 +263,14 @@ aistudio -p work colab exec 'print(1)'
 aistudio colab --account lab sessions      # a Colab account that has no aistudio profile
 aistudio colab help                        # the Colab CLI's own commands
 aistudio colab accounts [--json]           # every Colab account here, signed in or not
+aistudio usage [--no-flow] [--no-colab] [--json]   # every account's Flow credits + Colab units
 ```
 
 `aistudio colab accounts` lists the aistudio profiles plus any account that has a Colab session
 list, with whether its keychain holds a sign-in (the token is never read out) and how many
-sessions it has saved; `*` marks the current one.
+sessions it has saved; `*` marks the current one. `aistudio usage [--no-flow] [--no-colab]
+[--json]` shows every account's Flow credits and Colab compute units in one table (free; opens
+each logged-in profile's browser one after another for Flow, and never opens a Colab sign-in).
 
 The Colab account is the profile's name unless `--account NAME` says otherwise. Each account
 keeps its own sign-in (macOS keychain, `google-colab-cli` / `oauth_token:<account>`) and its own

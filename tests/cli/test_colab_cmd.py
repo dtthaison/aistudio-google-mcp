@@ -8,6 +8,7 @@ from click.testing import CliRunner
 
 from aistudio._app import colab as colab_app
 from aistudio.cli.main import cli
+from aistudio.exceptions import AIStudioError
 
 
 class FakeColab:
@@ -16,6 +17,7 @@ class FakeColab:
     def __init__(self, exit_code=0):
         self.runs = []
         self.exit_code = exit_code
+        self.stdout = ""
         self.auth = types.ModuleType("colab_cli.auth")
         self.auth.KEYRING_USERNAME = "oauth_token"
         self.auth.LEGACY_TOKEN_PATH = "legacy.json"
@@ -26,6 +28,8 @@ class FakeColab:
         self.runs.append({"user": self.auth.KEYRING_USERNAME,
                           "legacy": self.auth.LEGACY_TOKEN_PATH,
                           "args": list(args), "prog": prog_name})
+        if self.stdout:
+            print(self.stdout, end="")
         raise SystemExit(self.exit_code)
 
     def account_and_args(self, i=0):
@@ -201,3 +205,70 @@ def test_accounts_refuses_other_arguments(fake):
     result = run("colab", "accounts", "rm")
     assert result.exit_code == 1
     assert fake.runs == []
+
+
+def test_colab_usage_parses_three_lines_ignoring_update_notice(fake, capsys):
+    fake.stdout = (
+        "[colab] A new version of google-colab-cli is available: 0.9.0\n"
+        "Current balance: 256.03 compute units\n"
+        "Usage rate: 9.59/hr\n"
+        "Active assignments: 1\n"
+    )
+    assert colab_app.colab_usage("work") == {
+        "account": "work",
+        "balance": 256.03,
+        "rate_per_hour": 9.59,
+        "active": 1,
+    }
+    assert fake.account_and_args() == ("work", ["usage"])
+    assert capsys.readouterr().out == ""
+
+
+def test_colab_usage_raises_when_balance_missing_or_exit_nonzero(fake):
+    fake.stdout = "[colab] A new version of google-colab-cli is available\n"
+    with pytest.raises(AIStudioError) as missing:
+        colab_app.colab_usage("work")
+    assert "aistudio colab --account work usage" in (missing.value.hint or "")
+
+    fake.stdout = "Current balance: 10.00 compute units\n"
+    fake.exit_code = 1
+    with pytest.raises(AIStudioError) as failed:
+        colab_app.colab_usage("work")
+    assert "aistudio colab --account work usage" in (failed.value.hint or "")
+
+
+def test_each_run_starts_with_a_fresh_colab_client(fake, monkeypatch):
+    # Live 2026-12-07: the library caches its signed-in client on a module-level ``state``, so a
+    # second account in one process (``aistudio usage``) read the first account's balance.
+    class State:
+        def __init__(self):
+            self._client = None
+
+    common = types.ModuleType("colab_cli.common")
+    common.state = State()
+    monkeypatch.setitem(sys.modules, "colab_cli.common", common)
+    seen = []
+
+    def app(args, prog_name):
+        seen.append(common.state._client)
+        common.state._client = f"client for {fake.auth.KEYRING_USERNAME}"
+        raise SystemExit(0)
+
+    fake.cli.app = app
+    colab_app.run_colab("a", ["usage"])
+    colab_app.run_colab("b", ["usage"])
+    assert seen == [None, None]
+
+
+def test_usage_never_starts_a_colab_sign_in(fake):
+    # A stored token whose refresh fails makes the library run an interactive sign-in; the
+    # summary must refuse it instead of waiting for input.
+    def app(args, prog_name):
+        fake.auth._run_remote_flow({"installed": {}})
+        raise SystemExit(0)
+
+    fake.cli.app = app
+    with pytest.raises(AIStudioError) as info:
+        colab_app.colab_usage("work")
+    assert "expired" in info.value.message
+    assert not hasattr(fake.auth, "_run_remote_flow")  # put back as it was
