@@ -6,6 +6,7 @@ from aistudio._browser.ui import CapturedResponse
 from aistudio._flow.page import (
     AGENT_MESSAGE,
     AGENT_SETTINGS,
+    ASKS_FIRST,
     NEW_SESSION,
     PERMISSION_LAST,
     PROMPT_EDITOR,
@@ -108,7 +109,7 @@ def rpc_ok(method):
 async def test_read_defaults_reports_whether_flow_asks_before_spending(fake_ui):
     ui = fake_ui(inner={("button", "Video generation default model"): ["Omni 1.1 Flash"]},
                  checks={("radio", r"(^|\s)16:9$", 1): [True], ("radio", r"^x1$", 1): [True],
-                         ("radio", r"^Always\b.*ask for confirmation", 0): [True]},
+                         ("radio", ASKS_FIRST.pattern, 0): [True]},
                  url=f"https://flow.google.com/project/{PID}")
     assert (await FlowPage(ui).read_defaults("video")).asks is True
 
@@ -196,7 +197,7 @@ async def test_a_video_is_ready_only_with_its_video_link(fake_ui):
 IMAGE_ROW = ("button", r"^Image defaults\b")
 VIDEO_ROW = ("button", r"^Video defaults\b")
 GEAR = {("button", AGENT_SETTINGS): [True]}
-ALWAYS = ("radio", r"^Always\b.*ask for confirmation", 0)
+ALWAYS = ("radio", ASKS_FIRST.pattern, 0)
 IMAGE_SHOWN = "image Image defaults \U0001f34c Nano Banana 2.1, 16:9, 2 outputs arrow_forward"
 
 
@@ -718,3 +719,13 @@ async def test_saying_yes_needs_a_question_waiting(fake_ui):
     with pytest.raises(BrowserError):
         await page.say_yes_and_follow(count=1, credits=10, timeout_s=5, kind="video")
     assert not page.started
+
+
+
+def test_the_confirm_setting_matches_flows_current_and_old_names():
+    # Live 2026-12-08: Flow's radio became "Always info"; aistudio read Always as Never and
+    # refused every image ("Flow's agent is set to generate without asking first").
+    assert ASKS_FIRST.search("Always info") and ASKS_FIRST.search("Always")
+    assert ASKS_FIRST.search("Always - ask for confirmation before generating")
+    assert not ASKS_FIRST.search("Always approve in project")
+    assert not ASKS_FIRST.search("Never info")

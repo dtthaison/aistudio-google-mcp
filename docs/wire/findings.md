@@ -1559,3 +1559,11 @@ made-up bodies of the same shape (`prompt_wire` in `tests/conftest.py`).
   aspect. C > 0: it is a quote (`quote_source` "chat") under the normal `--max-credits` and plan
   checks, answered by typing yes or no. Not yet seen live with a price; the paid form is assumed
   to use the same sentence.
+
+### "Confirm before generating" radio renamed (2026-12-08, free read)
+
+- In Agent settings ("Settings for the agent within this project") the radios are now named
+  "Always info" and "Never info" (an info icon). aistudio matched only "Always ... ask for
+  confirmation", read Always as Never, and refused every image with "Flow's agent is set to
+  generate without asking first". It now matches both names, never the chat cards' "Always
+  approve in project". The setting is per project.
