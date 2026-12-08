@@ -215,7 +215,9 @@ CHAT_METHOD = "StreamChat"
 # streamCreationAgentChat/channel, whose reply is a long-lived stream that is never routed.
 CHANNEL_RPC = "flowCreationAgent/streamCreationAgentChat/channel"
 CHANNEL_METHOD = "channel"
-ASKS_FIRST = re.compile(r"^Always\b.*ask for confirmation")  # "Confirm before generating"
+# "Confirm before generating": live 2026-12-08 its radio is named "Always info" (an info icon),
+# before that "Always ... ask for confirmation". Never the chat cards' "Always approve in project".
+ASKS_FIRST = re.compile(r"^Always(?:\s+info)?$|^Always\b.*ask for confirmation")
 CREATED_SLACK_S = 120  # clock skew allowed when matching job records to this run
 REPLY_GRACE_S = 10.0  # after a reply without a permission request, wait this long for one
 PROMPT_POLLS = 20  # x 250 ms for the editor to show a typed or inserted prompt
