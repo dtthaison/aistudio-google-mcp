@@ -215,3 +215,57 @@ async def test_svg_checks_its_input_before_chrome(logged_in_profile, tmp_path):
     with pytest.raises(ValidationError, match="not empty"):
         await flow_svg(logged_in_profile(), "a poster", full, project=PID, **kw)
     assert made == {}
+
+
+class SvgSession:
+    """SVG Editor after a scene: with or without the fresh start screen."""
+
+    def __init__(self, start_screen):
+        self.start_screen, self.calls = start_screen, []
+
+    async def controls(self):
+        start = [Control(1, "button", "Create from prompt")] if self.start_screen else []
+        return [*start, Control(14, "text", "Create a new image with editable layers..."),
+                Control(15, "button", "Create")]
+
+    async def act(self, control, value):
+        self.calls.append((control.label, value))
+        return value
+
+    async def settle(self, *, timeout_s=30.0, quiet_s=1.2):
+        pass
+
+    async def evaluate(self, js, arg=None):
+        from aistudio._flow.layer_tools import SERIALIZE_SVG, SVG_STATE
+        if js == SVG_STATE:
+            return {"sizes": [10, 5000], "changed": [False, True]}
+        assert js == SERIALIZE_SVG and arg == 1
+        return {"svg": "<svg/>", "images": 3, "texts": 1}
+
+
+class SvgRun:
+    def __init__(self, session):
+        self.session = session
+
+    async def open(self, timeout_s):
+        pass
+
+
+@pytest.mark.parametrize("start_screen", [True, False])
+async def test_svg_create_works_with_or_without_the_start_screen(start_screen):
+    from aistudio._app.flow_layer_tools import _create_svg
+
+    async def pause(_s):
+        pass
+
+    session = SvgSession(start_screen)
+    scene = await _create_svg(SvgRun(session), "a dragon", 30.0, pause)
+    assert scene["texts"] == 1
+    labels = [label for label, _ in session.calls]
+    assert labels == ([("Create from prompt")] if start_screen else []) + [
+        "Create a new image with editable layers...", "Create"]
+
+
+def test_a_hidden_slicing_preview_does_not_count_as_busy():
+    # live: img.fl-slicing-img stays in the DOM, hidden, after every split
+    assert "fl-slicing-img" in LAYER_STATE and "getClientRects" in LAYER_STATE

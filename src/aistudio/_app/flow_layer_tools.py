@@ -328,12 +328,11 @@ async def _create_svg(run: _TemplateRun, prompt: str, timeout_s: float,
     await run.open(timeout_s)
     session = run.session
     controls = await session.controls()
-    start = next((c for c in controls if c.label == "Create from prompt"), None)
-    if start is None:
-        raise BrowserError("SVG Editor has no Create from prompt control",
-                           hint="check the tool in Flow")
     settle_s = min(_SETTLE_S, timeout_s)
-    await _act_control(session, start, None, settle_s)
+    # a fresh editor shows a start screen; one that kept its last scene shows the prompt box
+    start = next((c for c in controls if c.label == "Create from prompt"), None)
+    if start is not None:
+        await _act_control(session, start, None, settle_s)
     text_controls = [c for c in await session.controls() if c.kind == "text"]
     await _act_control(session, resolve(text_controls, "Create a new image"), prompt, settle_s)
     await session.evaluate(SVG_STATE, True)

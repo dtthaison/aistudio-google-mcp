@@ -9,7 +9,9 @@ import struct
 LAYER_STATE = r"""previous => {
   const rows = [...document.querySelectorAll('.fl-layer-row')];
   const ids = [...new Set(rows.map(row => row.dataset.id).filter(Boolean))];
-  const busy = !!document.querySelector('img.fl-slicing-img') ||
+  // the slicing preview stays in the DOM, hidden, after a split: only a shown one means busy
+  const busy = [...document.querySelectorAll('img.fl-slicing-img')]
+                 .some(img => img.getClientRects().length > 0) ||
                /\bsplitting\b|\bbeing layered\b/i.test(document.body.innerText);
   if (previous === null || busy || ids.length !== rows.length || !ids.length ||
       (ids.length === previous.length && ids.every(id => previous.includes(id)))) {

@@ -1651,5 +1651,11 @@ made-up bodies of the same shape (`prompt_wire` in `tests/conftest.py`).
   previous scene; the split took ~40 s and scales the long edge to at most 1200 px (`maxEdge =
   1200` in its code; a 352x2928 source gave 182x1449 layers). SVG Editor's gallery save uses
   `Flow.media.saveLayeredSvg()` when Flow has it and falls back to flat PNGs via `Flow.save()`;
-  it has no `.svg` download, so the CLI serialises the canvas `<svg>` itself. Credits stayed the
+  it has no `.svg` download, so the CLI serialises the canvas `<svg>` itself (live 2026-12-13:
+  a 22 MB `scene.svg`, 4 image plates + the title as live `<text>`, renders on its own in
+  Chrome; that save added one image to the project). An editor that kept its last scene shows
+  the prompt box without the "Create from prompt" start screen. Image Extract keeps its hidden
+  `img.fl-slicing-img` in the DOM after a split, so only a shown one means it is busy. Sticker
+  Maker loads `mediabunny` from cdn.jsdelivr.net: where that host does not resolve, Flow shows
+  "Failed to load external package" and the tool never starts. Credits stayed the
   same across all three (0 credits).
