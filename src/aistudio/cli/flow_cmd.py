@@ -31,6 +31,7 @@ from aistudio._app.flow import (
     flow_stitch,
     flow_voices,
 )
+from aistudio._app.flow_layer_tools import STICKER_STYLES, flow_layers, flow_sticker, flow_svg
 from aistudio._app.flow_music import (
     flow_music,
     flow_music_credits,
@@ -1123,6 +1124,123 @@ def tool_use(state: CliState, tool_id: str, steps: tuple[str, ...], out_dir: Pat
                                        force=force, project=project, visible=visible,
                                        step_timeout_s=float(step_timeout), drop=drop))
     emit(result, json_output=json_output, render=_render_use)
+
+
+def _template_options(func: Any) -> Any:
+    """Options shared by the Nano Banana 3 template commands (layers, sticker, svg)."""
+    for option in reversed((
+        click.option("--force", is_flag=True, help="Overwrite existing output files."),
+        click.option("--allow-remix", is_flag=True,
+                     help="Accept that opening Flow's template adds a remix of it to your tools "
+                          "(not needed once you have one)."),
+        click.option("--project", help="Flow project id or link (default: the 'aistudio' "
+                                       "project)."),
+        click.option("--visible", is_flag=True, help="Show the browser window."),
+        json_option,
+    )):
+        func = option(func)
+    return func
+
+
+def _render_template_credits(data: dict[str, Any]) -> None:
+    if data.get("credits_spent") is not None:
+        stdout.print(f"Credits spent: {data['credits_spent']}", markup=False)
+    if data.get("remix_created"):
+        stderr.print("Note: Flow added a remix of the template to your tools.", markup=False)
+    if data.get("warning"):
+        stderr.print(f"Warning: {data['warning']}", markup=False)
+
+
+@flow.command("layers")
+@click.argument("image")
+@click.option("-o", "--out", type=click.Path(file_okay=False, path_type=Path), required=True,
+              help="Folder for the layer images (empty, or pass --force).")
+@click.option("--timeout", type=click.IntRange(30), default=300, show_default=True,
+              help="Most seconds to wait for Image Extract.")
+@_template_options
+@click.pass_obj
+@handle_errors
+def layers_cmd(state: CliState, image: str, out: Path, timeout: int, force: bool,
+               allow_remix: bool, project: str | None, visible: bool, json_output: bool) -> None:
+    """Split IMAGE into depth layers with Flow's Image Extract tool (measured 0 credits).
+
+    IMAGE is a local PNG or JPEG, or the media id of an image in the Flow project. Each layer
+    is saved into --out as NN-name.png.
+    """
+    state.require_browser()
+    result = asyncio.run(flow_layers(state.profile(), image, out, project=project,
+                                     allow_remix=allow_remix, force=force, visible=visible,
+                                     timeout_s=float(timeout)))
+
+    def render(data: dict[str, Any]) -> None:
+        for layer in data["layers"]:
+            stdout.print(f"{layer['index']:>2}  {layer['width']}x{layer['height']}  "
+                         f"{layer['name']}  {layer['path']}", markup=False)
+        _render_template_credits(data)
+
+    emit(result, json_output=json_output, render=render)
+
+
+@flow.command("sticker")
+@click.argument("subject")
+@click.option("-o", "--out", type=click.Path(dir_okay=False, path_type=Path), required=True,
+              help="PNG file for the sticker.")
+@click.option("--style", type=click.Choice(list(STICKER_STYLES)), default="none",
+              show_default=True, help="Sticker Maker's style.")
+@click.option("--timeout", type=click.IntRange(30), default=240, show_default=True,
+              help="Most seconds to wait for Sticker Maker.")
+@_template_options
+@click.pass_obj
+@handle_errors
+def sticker_cmd(state: CliState, subject: str, out: Path, style: str, timeout: int, force: bool,
+                allow_remix: bool, project: str | None, visible: bool, json_output: bool) -> None:
+    """Make a transparent PNG sticker of SUBJECT with Flow's Sticker Maker (measured 0 credits).
+
+    Sticker Maker also saves the sticker into the Flow project.
+    """
+    state.require_browser()
+    result = asyncio.run(flow_sticker(state.profile(), subject, out, style=style,
+                                      project=project, allow_remix=allow_remix, force=force,
+                                      visible=visible, timeout_s=float(timeout)))
+
+    def render(data: dict[str, Any]) -> None:
+        stdout.print(f"{data['path']}  {data['width']}x{data['height']}  "
+                     f"(Flow media {data['media_id']})", markup=False)
+        _render_template_credits(data)
+
+    emit(result, json_output=json_output, render=render)
+
+
+@flow.command("svg")
+@click.argument("prompt")
+@click.option("-o", "--out", type=click.Path(file_okay=False, path_type=Path), required=True,
+              help="Folder for scene.svg and the gallery images (empty, or pass --force).")
+@click.option("--timeout", type=click.IntRange(30), default=300, show_default=True,
+              help="Most seconds to wait for SVG Editor.")
+@_template_options
+@click.pass_obj
+@handle_errors
+def svg_cmd(state: CliState, prompt: str, out: Path, timeout: int, force: bool,
+            allow_remix: bool, project: str | None, visible: bool, json_output: bool) -> None:
+    """Create an editable SVG scene from PROMPT with Flow's SVG Editor (measured 0 credits).
+
+    Saves scene.svg (with its embedded image plates and text) into --out, and downloads the
+    images SVG Editor saves to the Flow gallery next to it.
+    """
+    state.require_browser()
+    result = asyncio.run(flow_svg(state.profile(), prompt, out, project=project,
+                                  allow_remix=allow_remix, force=force, visible=visible,
+                                  timeout_s=float(timeout)))
+
+    def render(data: dict[str, Any]) -> None:
+        svg = data["svg"]
+        stdout.print(f"{svg['path']}  ({svg['bytes']} bytes, {svg['images']} images, "
+                     f"{svg['texts']} texts)", markup=False)
+        for item in data["saved"]:
+            stdout.print(f"{item['path']}  (Flow media {item['media_id']})", markup=False)
+        _render_template_credits(data)
+
+    emit(result, json_output=json_output, render=render)
 
 
 @flow.group("frame")

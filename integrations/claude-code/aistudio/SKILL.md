@@ -96,6 +96,9 @@ quotes and write each `'` as `'\''`.
 | Flow Tools: list, read, save the code (free) | `aistudio flow tool list [--kind mine\|template\|community] [--search TEXT] --json`, `aistudio flow tool get <id> --json`, `aistudio flow tool export <id> <empty folder> --json` |
 | Build or change a Flow Tool (no credits; a daily limit on builds) | `aistudio flow tool create --prompt-file <file> --json`, `aistudio flow tool edit <id> --prompt-file <file> --json` |
 | Use a Flow Tool: list its controls, then run steps and save what it downloads (free unless its code calls `Flow.generate`) | `aistudio flow tool use <id> --json` lists `controls` (n, kind, label, value, min/max); `aistudio flow tool use <id> '<N or label>=<value>' '<N or label>' … -o <folder> --json` runs them in order: `=VALUE` sets a box, slider, checkbox or file upload (a local path), no value presses a button, `'@<label>'` waits until that control is there and enabled, `'?<text>'` waits until the tool's screen shows the text (each up to `--step-timeout` seconds). The result has `steps`, `files` (saved downloads) and `text` (the tool's screen) |
+| Split an image into depth layers (Flow's Image Extract; measured 0 credits) | `aistudio flow layers <image.png or Flow media id> -o <empty folder> --json`: one `NN-name.png` per layer; the result lists `layers` (name, index, width, height, path) and `credits_spent` |
+| Make a transparent PNG sticker (Flow's Sticker Maker; measured 0 credits) | `aistudio flow sticker '<subject>' -o sticker.png [--style none\|die-cut\|risograph\|woven-patch\|polymer-clay\|emblem] --json`; Flow also keeps it in the project (`media_id`) |
+| Make an editable SVG scene (Flow's SVG Editor; measured 0 credits) | `aistudio flow svg '<prompt>' -o <empty folder> --json`: `scene.svg` (image plates and live text) plus the PNGs it saves to the gallery (`saved`) |
 
 - `models list --json` gives each model `starred`: `true`/`false`, or `null` when the stars could
   not be read. Say "unknown", not "not starred".
@@ -296,9 +299,14 @@ quotes and write each `'` as `'\''`.
     quote for a Tool, so ask the user first; the result then has `credits_spent`. A template needs
     `--allow-remix` (ask first: opening it adds a remix). Saved files never overwrite without
     `--force`; a clash gets `-2` in its name.
-  - **Nano Banana 3 template tools (measured 0 credits, 2026-12-12).** Their code calls
-    `Flow.generate.imageLayers` / `svgLayers`, so each needs `--allow-remix --allow-spend` (ask the
-    user first). Ids from `flow tool list --kind template`; these recipes worked live:
+  - **Nano Banana 3 template tools (measured 0 credits, 2026-12-12).** Prefer the dedicated
+    commands: `flow layers` (Image Extract), `flow sticker` (Sticker Maker) and `flow svg` (SVG
+    Editor). They use your remix of the template if you have exactly one; otherwise they need
+    `--allow-remix` (ask first: Flow adds "Remix of …" to your tools; the result then has
+    `remix_created`). Each reports `credits_spent` and a `warning` if credits fell. With
+    `flow tool use`, their code calls `Flow.generate.imageLayers` / `svgLayers`, so each needs
+    `--allow-remix --allow-spend` (ask the user first). Ids from `flow tool list --kind template`;
+    these recipes worked live:
     - Sticker Maker (transparent PNG sticker; opens behind a quickstart dialog, press
       "Write a Prompt" first): `flow tool use <id> --allow-remix --allow-spend --step-timeout 240
       -o <dir> 'Write a Prompt' '3=<subject>' 'Die-cut vinyl' Generate '@Export' Export --json`
