@@ -1,0 +1,113 @@
+"""DOM snapshots and file parsers for Flow's Nano Banana 3 template tools."""
+
+from __future__ import annotations
+
+import base64
+import binascii
+import struct
+
+LAYER_STATE = r"""previous => {
+  const rows = [...document.querySelectorAll('.fl-layer-row')];
+  const ids = [...new Set(rows.map(row => row.dataset.id).filter(Boolean))];
+  const busy = !!document.querySelector('img.fl-slicing-img') ||
+               /\bsplitting\b|\bbeing layered\b/i.test(document.body.innerText);
+  if (previous === null || busy || ids.length !== rows.length || !ids.length ||
+      (ids.length === previous.length && ids.every(id => previous.includes(id)))) {
+    return {ids, layers: []};
+  }
+  const layers = rows.map(row => {
+    const img = row.querySelector('.fl-layer-thumb img');
+    return {index: row.dataset.idx, name: img?.alt, src: img?.getAttribute('src')};
+  });
+  return {ids, layers: layers.every(layer => layer.src?.startsWith('data:image/')) ? layers : []};
+}"""
+
+# Keep the previous scene in the frame, where comparing it costs no browser round trips for
+# the base64 plates (over 20 MB observed). Send the new SVG to Python only when it is ready.
+SVG_STATE = r"""baseline => {
+  const key = Symbol.for('aistudio.svgEditor');
+  const busy = /^\s*(?:restoring editable layers|generating|creating|working)(?:[\s.…:]|$)/im
+    .test(document.body.innerText) ||
+    [...document.querySelectorAll('[role=progressbar], progress')]
+      .some(el => el.getClientRects().length > 0);
+  if (busy && !baseline) return {sizes: [], changed: []};
+  const nodes = [...document.querySelectorAll('svg')];
+  const markup = nodes.map(el => el.outerHTML);
+  const previous = baseline ? new Set(markup) : document[key].previous;
+  document[key] = {previous, nodes};
+  return {sizes: markup.map(html => html.length), changed: markup.map(html => !previous.has(html))};
+}"""
+
+SERIALIZE_SVG = r"""index => {
+  const svg = document[Symbol.for('aistudio.svgEditor')].nodes[index].cloneNode(true);
+  const xmlns = 'http://www.w3.org/2000/xmlns/';
+  const xlink = 'http://www.w3.org/1999/xlink';
+  svg.setAttributeNS(xmlns, 'xmlns', 'http://www.w3.org/2000/svg');
+  if ([svg, ...svg.querySelectorAll('*')].some(el => [...el.attributes].some(attr =>
+      attr.namespaceURI === xlink || attr.name.startsWith('xlink:')))) {
+    svg.setAttributeNS(xmlns, 'xmlns:xlink', xlink);
+  }
+  return {xml: new XMLSerializer().serializeToString(svg),
+          images: svg.querySelectorAll('image').length, texts: svg.querySelectorAll('text').length};
+}"""
+
+IMAGE_SUFFIX = {"image/png": "png", "image/jpeg": "jpg"}
+
+
+def decode_image_url(url: str) -> tuple[str, bytes]:
+    """Decode the base64 PNG and JPEG data URLs in Image Extract's layer thumbnails."""
+    header, comma, payload = url.partition(",")
+    mime, encoding = header.removeprefix("data:").split(";", 1) if ";" in header else ("", "")
+    if not (header.startswith("data:") and comma and mime in IMAGE_SUFFIX
+            and encoding == "base64" and payload):
+        raise ValueError("expected a base64 PNG or JPEG data URL")
+    try:
+        return mime, base64.b64decode(payload, validate=True)
+    except binascii.Error as exc:
+        raise ValueError("invalid base64 image data") from exc
+
+
+def largest_svg(sizes: list[int]) -> int | None:
+    """Index of the largest inline SVG, ignoring the small SVGs used as UI icons."""
+    index = max(range(len(sizes)), key=sizes.__getitem__, default=None)
+    return index if index is not None and sizes[index] > 2000 else None
+
+
+def image_size(data: bytes, mime: str) -> tuple[int, int]:
+    """Read the dimensions of a PNG or JPEG without decoding its pixels."""
+    size = None
+    if mime == "image/png" and len(data) >= 24 and data.startswith(
+            b"\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR"):
+        size = struct.unpack_from(">II", data, 16)
+    elif mime == "image/jpeg" and data.startswith(b"\xff\xd8"):
+        size = _jpeg_size(data)
+    if size is None or 0 in size:
+        raise ValueError(f"invalid {mime} header")
+    return size
+
+
+# JPEG start-of-frame markers that carry dimensions, including baseline and progressive.
+_SOF = {0xC0, 0xC1, 0xC2, 0xC3, 0xC5, 0xC6, 0xC7, 0xC9, 0xCA, 0xCB, 0xCD, 0xCE, 0xCF}
+
+
+def _jpeg_size(data: bytes) -> tuple[int, int] | None:
+    pos = 2  # after Start Of Image
+    while pos < len(data) and data[pos] == 0xFF:
+        while pos < len(data) and data[pos] == 0xFF:
+            pos += 1  # extra marker padding is allowed
+        if pos >= len(data):
+            break
+        marker = data[pos]
+        pos += 1
+        if marker in (0xD9, 0xDA) or pos + 2 > len(data):  # end of image or start of scan
+            break
+        if marker == 0x01 or 0xD0 <= marker <= 0xD7:  # markers without a length
+            continue
+        length = int.from_bytes(data[pos:pos + 2], "big")
+        if length < 2 or pos + length > len(data):
+            break
+        if marker in _SOF and length >= 8:
+            height, width = struct.unpack_from(">HH", data, pos + 3)
+            return width, height
+        pos += length
+    return None

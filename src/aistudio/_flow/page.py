@@ -964,13 +964,17 @@ class FlowPage:
         if response is None:
             raise BrowserError("Flow did not list the project's media",
                                hint="re-run; if it persists, the Flow UI changed")
-        text = response.text
-        if not text:  # Chrome sometimes drops the page's reply body (live): ask Flow again
-            status, text = await self._ui.batch_rpc(
-                "Zzl0ze", json.dumps([f"projects/{project_id}", None, None, None, [1]]))
-            if status >= 400 or not text:
-                raise BrowserError(f"Flow did not list the project's media (HTTP {status})",
-                                   hint="re-run; if it persists, the Flow UI changed")
+        if not response.text:  # Chrome sometimes drops the page's reply body (live)
+            return await self.read_contents(project_id)
+        return decode_contents(decode_batch(response.text).get("Zzl0ze"))
+
+    async def read_contents(self, project_id: str) -> ProjectContents:
+        """Read the project from the current Flow page without navigating away."""
+        status, text = await self._ui.batch_rpc(
+            "Zzl0ze", json.dumps([f"projects/{project_id}", None, None, None, [1]]))
+        if status >= 400 or not text:
+            raise BrowserError(f"Flow did not list the project's media (HTTP {status})",
+                               hint="re-run; if it persists, the Flow UI changed")
         return decode_contents(decode_batch(text).get("Zzl0ze"))
 
     async def tools(self) -> list[FlowTool]:
