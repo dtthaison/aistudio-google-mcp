@@ -296,6 +296,31 @@ quotes and write each `'` as `'\''`.
     quote for a Tool, so ask the user first; the result then has `credits_spent`. A template needs
     `--allow-remix` (ask first: opening it adds a remix). Saved files never overwrite without
     `--force`; a clash gets `-2` in its name.
+  - **Nano Banana 3 template tools (measured 0 credits, 2026-12-12).** Their code calls
+    `Flow.generate.imageLayers` / `svgLayers`, so each needs `--allow-remix --allow-spend` (ask the
+    user first). Ids from `flow tool list --kind template`; these recipes worked live:
+    - Sticker Maker (transparent PNG sticker; opens behind a quickstart dialog, press
+      "Write a Prompt" first): `flow tool use <id> --allow-remix --allow-spend --step-timeout 240
+      -o <dir> 'Write a Prompt' '3=<subject>' 'Die-cut vinyl' Generate '@Export' Export --json`
+      (styles: No style, Die-cut vinyl, Risograph, Woven patch, Polymer clay, Emblem). The sticker
+      arrives in `saved_to_flow` as an RGBA PNG.
+    - SVG Editor (an image split into editable layers): `flow tool use <id> --allow-remix
+      --allow-spend --step-timeout 240 -o <dir> 1 'Create a new image=<prompt>' Create
+      'Save to gallery' --json`. "Create from prompt" matches 2 controls, so press `1`. Saves
+      one RGBA PNG per object layer, the background plate and the composite; text stays a live
+      text layer (only in the composite).
+    - Image Extract (layers of an existing image, edit or upscale one layer, export it as PNG):
+      first run `flow tool use <id> --allow-remix --allow-spend` to see the controls (a fresh
+      remix shows "Select from Flow" / "Upload file" / "Try sample"). Then e.g.
+      `'Prompt to edit=<change>' 'Apply prompt edit' '?<text shown when done>' 'Export layer PNG'`.
+      "Apply prompt edit", "Upscale and enhance" and "Split" are slow: add a wait step before
+      exporting, or the export has the layer before the change.
+    - Others in the set (Parallax Poster, Blueprint Editor, Image Brush, Collage, Form Fill) are
+      not measured: list their controls first and check `credits_spent` afterwards.
+  - For transparent PNGs without a tool, `flow image -m nano-banana-3` with "on a fully
+    transparent background" in the prompt returns RGBA (measured). For one object removed, recoloured
+    or cut out of an existing image, Flow's image editor does it (0 credits measured) but aistudio
+    has no command for it yet: tell the user to use the image page in Flow.
   - Video made inside a Tool: a last frame passed to `Flow.generate.video` may be ignored (the clip
     is then made from the first frame only), and clips joined in the browser by recording playback
     have no duration in the file. Join clips on the computer instead, and check the result.
