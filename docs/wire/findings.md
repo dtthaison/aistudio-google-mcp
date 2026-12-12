@@ -1567,3 +1567,71 @@ made-up bodies of the same shape (`prompt_wire` in `tests/conftest.py`).
   confirmation", read Always as Never, and refused every image with "Flow's agent is set to
   generate without asking first". It now matches both names, never the chat cards' "Always
   approve in project". The setting is per project.
+
+## Nano Banana 3 (live 2026-12-12)
+
+- **Image defaults models and tuning controls.** On the "Image defaults" page, the Model
+  radiogroup lists **Nano Banana 2 Lite**, **Nano Banana 2.1** and **Nano Banana 3** (**Nano
+  Banana Pro** is gone; `flow character create` still has its own separate "Select model family"
+  picker).
+  - **Nano Banana 2 Lite does not stick as an image default:** choosing it on the Image defaults
+    page saves **Nano Banana 2.1** instead (the row then reads "Nano Banana 2.1"), so `flow image`
+    refuses `-m nano-banana-2-lite` (`flow character create` keeps it).
+  - **Resolution** radios (`1k`, `2k`) appear only when **Nano Banana 3** is selected.
+  - **Thinking level** radios (`Low`, `Medium`, `High`) appear for **Nano Banana 2.1** and
+    **Nano Banana 3**; **Nano Banana 2 Lite** has none.
+  - **Aspect ratio** menu button (`Aspect ratio: 16:9`) opens 14 `menuitemradio` items:
+    "8:1 Wide banner", "4:1 Panoramic", "21:9 Cinematic", "16:9 Widescreen", "3:2 Photo",
+    "4:3 TV", "5:4 Print", "1:8 Skyscraper", "1:4 Tall banner", "9:16 Stories", "2:3 Poster",
+    "3:4 Portrait", "4:5 Social", "1:1 Profile".
+- **Prices (0 credits across all three image models).** The image edit box quotes **0 credits**
+  for Nano Banana 2 Lite, Nano Banana 2.1 and Nano Banana 3 alike. With "Confirm before
+  generating" set to Always, the agent quotes the price in chat before generating, so the earlier
+  CLI gate that refused image models other than Nano Banana 2.1 is no longer needed.
+- **Image page "Download media" menu and upscale (`SPrCad`).** On `/project/<pid>/edit/<media_id>`,
+  the **"Download media"** button opens `button[role=menuitem]` entries that depend on the image's
+  native size:
+  - **1K image** (Nano Banana 2.1, or Nano Banana 3 at `1k`): **"1K Original size (1K)"**,
+    **"2K Upscaled"** and **"4K Upscaled"** (for Nano Banana 3 images, 4K shows caption
+    **"Upgrade"** and is a disabled `button[role=menuitem][disabled]` on this account's plan;
+    also disabled with "Upgrade" for an older Nano Banana 2.1 image, measured 2026-12-12).
+  - **2K image** (Nano Banana 3 default): **"2K Original size (2K)"**, **"4K Upscaled"**
+    (disabled, "Upgrade") and **"8K Upscaled"** (disabled, "Upgrade").
+  - **No browser download event.** Clicking **"2K Upscaled"** sends one `batchexecute` RPC
+    `rpcids=SPrCad` (`FLOW_RPC` marker). The decoded inner payload is a 2-element list
+    `[<record list: media id, prompt, ...>, "<base64 PNG>"]` — the last element is the
+    base64-encoded upscaled PNG (9.4 MB string for 2986x1280) — followed ~4 s later by a toast
+    "Upscaling complete, your image has been downloaded!".
+  - **Cost:** **2K upscale = 0 credits** (1050 before, 1050 after two upscales), so `--upscale 2k`
+    needs no `--max-credits`. 4K and 8K remain unmeasured and still require `--max-credits > 0`.
+- **Live measurements (2026-12-12):**
+
+  | capability | result | credits |
+  |---|---|---|
+  | NB3 image, defaults (2k, Medium), 16:9 | 2720x1530 PNG | 0 |
+  | NB3 1k, High thinking, 21:9, x2 | 1493x640 each | 0 |
+  | NB3 1:1 "transparent background" prompt | RGBA 2048x2048, 60% transparent pixels | 0 |
+  | NB 2.1, Low thinking, 1:8 | 352x2928 | 0 |
+  | Upscale 1K -> 2K (Download media > 2K Upscaled) | 2986x1280 from 1493x640, via SPrCad reply | 0 |
+  | Upscale to 4K/8K of an NB3 image | menu says Upgrade (disabled on this account's plan) | - |
+  | NB 2 Lite as image default | Flow saves 2.1 instead | - |
+  | Upscale to 4K of an NB 2.1 1K image | menu says Upgrade too | - |
+  | Image editor: segment "Birch trees" > Remove > "Apply 1 change" (NB3) | new media, trees gone | 0 |
+  | Sticker Maker: Write a Prompt, Die-cut vinyl, Generate | RGBA 1024x1024, 63% transparent, saved to Flow | 0 |
+  | SVG Editor: Create from prompt, Save to gallery | 4 images: sun and bicycle layers (RGBA), background plate, full composite; the text "RIDE" stays a live text layer | 0 |
+  | Image Extract: sample, Export layer PNG | the "Running Dog" cut-out layer (RGBA) | 0 |
+- **Named object segments in the image editor.** The image editor detects named segments on the
+  image (`button.segment-box` elements whose `aria-label` is the detected object's name);
+  clicking a segment offers **Edit**, **Extract**, **Color** and **Remove**. Remove puts a chip
+  ("Remove the birch trees") in the box "What do you want to change?"; the box's button reads
+  **"Apply 1 change"** (a synthetic JS click is ignored; a real pointer click works) and makes a
+  new media (a new `/edit/<media_id>`). The box's Settings trigger shows the model (Nano Banana 3
+  by default; 2 Lite, 2.1 and 3 offered) and "Generating will use 0 credits".
+- **New Google template Flow Tools (8 added).** `flow tool list --kind template` now includes 8
+  new Google templates: **SVG Editor**, **Image Extract**, **Parallax Poster**, **Blueprint
+  Editor**, **Image Brush**, **Collage**, **Sticker Maker** and **Form Fill**. Their code calls
+  new Flow APIs `Flow.generate.imageLayers` and `Flow.generate.svgLayers`, so `flow tool use`
+  needs `--allow-spend`; every open of a template adds a "Remix of <name>" to the user's tools.
+  Sticker Maker opens behind a quickstart dialog ("Import Images" / "Write a Prompt"): press one
+  of them first. Slow AI steps (Image Extract's "Apply prompt edit", "Upscale and enhance") keep
+  running after the step returns; wait with `@LABEL` or `?TEXT` before exporting.

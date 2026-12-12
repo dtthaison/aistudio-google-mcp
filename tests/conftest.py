@@ -109,7 +109,7 @@ class FakeUi:
 
     def __init__(self, responses=None, labels=None, visible=None, record_pauses=False,
                  texts=None, checks=None, inner=None, url="https://flow.google.com/",
-                 missing=(), enabled=None, texts_shown=None):
+                 missing=(), enabled=None, disabled=None, texts_shown=None):
         self.ops = []
         self.waits = []  # (method, timeout_s) of every ResponseLog.next
         self._record_pauses = record_pauses
@@ -122,6 +122,7 @@ class FakeUi:
         self._labels = {k: list(v) for k, v in (labels or {}).items()}
         self._visible = {k: list(v) for k, v in (visible or {}).items()}
         self._enabled = {k: list(v) for k, v in (enabled or {}).items()}
+        self._disabled = {k: list(v) for k, v in (disabled or {}).items()}
         self._shown = {k: list(v) for k, v in (texts_shown or {}).items()}
 
     async def goto(self, url):
@@ -202,6 +203,9 @@ class FakeUi:
         if key in self._enabled:
             return self._answer(self._enabled, key, [])
         return [not any(op[:3] == ("activate", *key) for op in self.ops)]
+
+    async def disabled(self, role, name, *, exact=False):
+        return self._answer(self._disabled, (role, self._key(name)), False)
 
     async def pause(self, ms):
         if self._record_pauses:

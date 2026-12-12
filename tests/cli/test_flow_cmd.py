@@ -429,3 +429,88 @@ def test_flow_projects_still_lists_next_to_the_project_group(logged_in_profile, 
     res = CliRunner().invoke(cli, ["flow", "projects", "--json"])
     assert res.exit_code == 0 and json.loads(res.stdout)["count"] == 1
     assert CliRunner().invoke(cli, ["flow", "project", "--help"]).exit_code == 0
+
+
+def test_flow_image_passes_resolution_thinking_and_upscale(logged_in_profile, monkeypatch,
+                                                           tmp_path):
+    logged_in_profile()
+    calls = []
+    monkeypatch.setattr("aistudio.cli.flow_cmd.flow_generate", fake(DONE, calls))
+    out = tmp_path / "a.png"
+    res = CliRunner().invoke(cli, ["flow", "image", "a lighthouse", "-m", "nano-banana-3",
+                                   "--aspect", "8:1", "--resolution", "2k", "--thinking", "high",
+                                   "--upscale", "4k", "--max-credits", "10", "-o", str(out),
+                                   "--json"])
+    assert res.exit_code == 0, res.output
+    assert calls[-1][0] == ("image", "a lighthouse")
+    kw = calls[-1][1]
+    assert (kw["model"], kw["aspect"], kw["resolution"], kw["thinking"], kw["upscale"],
+            kw["max_credits"]) == ("nano-banana-3", "8:1", "2k", "high", "4k", 10)
+    for flag, val in (("--resolution", "2k"), ("--thinking", "high"), ("--upscale", "4k")):
+        assert CliRunner().invoke(cli, ["flow", "video", "x", flag, val]).exit_code == 2
+
+
+def test_flow_image_batch_passes_resolution_thinking_and_upscale(logged_in_profile, monkeypatch,
+                                                                 tmp_path):
+    logged_in_profile()
+    seen = []
+
+    async def batch(profile, prompts, **kwargs):
+        seen.append((prompts, kwargs))
+        return {"status": "done", "total": 1, "start_at": 1, "results": [], "credits_spent": 0}
+
+    monkeypatch.setattr("aistudio.cli.flow_cmd.flow_image_batch", batch)
+    prompts = tmp_path / "p.jsonl"
+    prompts.write_text('"a lighthouse"\n')
+    out = tmp_path / "out"
+    out.mkdir()
+    res = CliRunner().invoke(cli, ["flow", "image", "--prompts-file", str(prompts), "-o",
+                                   str(out), "-m", "nano-banana-3", "--resolution", "2k",
+                                   "--thinking", "medium", "--upscale", "2k", "--max-credits", "8",
+                                   "--json"])
+    assert res.exit_code == 0, res.output
+    assert seen[0][0] == ["a lighthouse"]
+    kw = seen[0][1]
+    assert (kw["model"], kw["resolution"], kw["thinking"], kw["upscale"],
+            kw["max_credits"]) == ("nano-banana-3", "2k", "medium", "2k", 8)
+
+
+def test_flow_download_upscale_requires_max_credits_and_passes_options(logged_in_profile,
+                                                                       monkeypatch, tmp_path):
+    logged_in_profile()
+    for size in ("4k", "8k"):
+        for extra in ([], ["--max-credits", "0"]):
+            res = CliRunner().invoke(cli, ["flow", "download", "m1", "--upscale", size, *extra,
+                                           "--json"])
+            assert res.exit_code == 1, res.output
+            assert json.loads(res.stdout)["code"] == "VALIDATION_ERROR"
+    calls = []
+    monkeypatch.setattr("aistudio.cli.flow_cmd.flow_download",
+                        fake({"status": "done", "files": [], "project": "p1",
+                              "credits_spent": 0, "credits_left": 1050}, calls))
+    out = tmp_path / "x.png"
+    res = CliRunner().invoke(cli, ["flow", "download", "m1", "--upscale", "2k", "-o", str(out),
+                                   "--json"])
+    assert res.exit_code == 0, res.output
+    assert calls[-1] == (("m1",), {"project": None, "out": out, "overwrite": False,
+                                   "visible": False, "upscale": "2k", "max_credits": None})
+    res = CliRunner().invoke(cli, ["flow", "download", "m1", "--upscale", "8k",
+                                   "--max-credits", "5", "-o", str(out), "--json"])
+    assert res.exit_code == 0, res.output
+    assert calls[-1] == (("m1",), {"project": None, "out": out, "overwrite": False,
+                                   "visible": False, "upscale": "8k", "max_credits": 5})
+
+
+def test_flow_image_drops_pro_and_lite_while_character_keeps_its_models(logged_in_profile,
+                                                                        monkeypatch):
+    logged_in_profile()
+    for model in ("nano-banana-pro", "nano-banana-2-lite"):
+        assert CliRunner().invoke(cli, ["flow", "image", "x", "-m", model]).exit_code == 2
+    calls = []
+    monkeypatch.setattr("aistudio.cli.flow_cmd.flow_character",
+                        fake({"status": "done", "character_id": "c1", "name": "R", "files": [],
+                              "credits_spent": 0, "credits_left": 10, "project": "p"}, calls))
+    for model in ("nano-banana-pro", "nano-banana-2-lite"):
+        res = CliRunner().invoke(cli, ["flow", "character", "create", "R", "a robot",
+                                       "-m", model, "--json"])
+        assert res.exit_code == 0 and calls[-1][1]["model"] == model

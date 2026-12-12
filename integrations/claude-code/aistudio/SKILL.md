@@ -74,12 +74,12 @@ quotes and write each `'` as `'\''`.
 | Flow Music library (free; minimized Chrome): your songs with id, title, created, seconds, status (`done`, `in_progress`, `failed`) and `has_lyrics` | `aistudio flow music list [--search T] --json` |
 | One Flow Music song's prompt and lyrics (free) | `aistudio flow music get <song-id> --json` |
 | Download a Flow Music song that already exists (free; never overwrites without `--force`; .m4a, or .wav with `--wav`) | `aistudio flow music download <song-id> [-o song.m4a] [--wav] [--force] --json` |
-| Flow video quote, or a free Nano Banana 2.1 image (spends nothing) | `aistudio flow video\|image --prompt-file <file> [-m MODEL] [--aspect A] [--count N] [--duration S] --json` |
-| Flow video / image, paid (spends Flow credits) | the same command plus `--max-credits <quote>` and `-o <path>` |
-| Many Flow images from a file of prompts (**the free model makes every one at once**) | `aistudio flow image --prompts-file <prompts.jsonl> -o <existing folder> [-m MODEL] [--aspect A] [--count N] [--character X] [--ingredient <media id>] [--max-credits <total of the quotes>] [--start-at N] --json`; see "Flow image batches" below |
+| Flow video quote, or a 0-credit Flow image (`nano-banana-3`, `nano-banana-2.1`; `nano-banana-pro` is retired on `flow image`, and `nano-banana-2-lite` is not usable there because Flow saves 2.1 instead) | `aistudio flow video\|image --prompt-file <file> [-m MODEL] [--aspect A] [--count N] [--duration S] [--resolution 1k\|2k] [--thinking low\|medium\|high] [--upscale 2k] --json` |
+| Flow video / image, paid or 4k/8k-upscaled (spends Flow credits) | the same command plus `[--upscale 4k\|8k] --max-credits <budget>` and `-o <path>` |
+| Many Flow images from a file of prompts (**0-credit models make every one in one run**) | `aistudio flow image --prompts-file <prompts.jsonl> -o <existing folder> [-m MODEL] [--aspect A] [--count N] [--resolution 1k\|2k] [--thinking low\|medium\|high] [--upscale 2k\|4k\|8k] [--character X] [--ingredient <media id>] [--max-credits <budget>] [--start-at N] --json`; see "Flow image batches" below |
 | Flow projects and media ids (free) | `aistudio flow projects --json`, `aistudio flow media [--project P] [--type video\|image\|audio] --json` |
 | New Flow project (free; always a new one) | `aistudio flow project create '<Title>' --json` -> `{"id", "title", "url"}`: the new project's id, then pass it as `--project <id>` |
-| Download Flow media (free) | `aistudio flow download <media-id> -o <path> --json` |
+| Download Flow media (free, including `--upscale 2k`; `--upscale 4k\|8k` needs `--max-credits`) | `aistudio flow download <media-id> [--upscale 2k \| --upscale 4k\|8k --max-credits <budget>] -o <path> --json` |
 | Frames (video) and reference images (video or image) | `--start-frame X`, `--end-frame X` (video only), `--ingredient X` (repeatable); X is a media id from `flow media`, or a local image plus `--i-have-rights` |
 | Flow character from a description (Nano Banana 2.1: 0 credits) | `aistudio flow character create '<Name>' '<description>' -o robot.png --json` |
 | Flow character from a photo (free; nothing is generated) | `aistudio flow character create '<Name>' --photo <image media id> --json` (a local file also needs `--i-have-rights`) |
@@ -112,14 +112,26 @@ quotes and write each `'` as `'\''`.
   have refused: show the user the text, do not present it as a transcript.
 - Generation spends the user's quota or money: run one request per user ask and never retry in a
   loop. An existing output file is never overwritten without `--force`, which needs the user's OK.
-- **Free Flow models generate at once.** With the default image model (Nano Banana 2.1) Flow
-  does not ask, so `flow image` without `--max-credits` already makes and downloads the images
-  (`"status": "done"`, `credits_spent` 0, a warning saying Flow did not ask). Run it only when
-  the user wants the images. Flow's agent may instead ask in the chat, with no Approve card
-  ("Generating 2 images will cost 0 credits (Free). Do you want to proceed?"). aistudio types the
-  answer itself: for 0 credits it says yes when the question plans the requested count, model and
-  aspect (a warning says "aistudio said yes"); for a price it says yes only when the price fits
-  `--max-credits` and the plan matches, exactly like a card (`"quote_source": "chat"`). Otherwise
+- **Flow images and 0-credit chat asks.** Image models on `flow image` are `nano-banana-3` and
+  `nano-banana-2.1` (`nano-banana-pro` was retired for `flow image` in Dec 2026: use
+  `-m nano-banana-3`; `nano-banana-2-lite` is not usable in `flow image` because Flow lists it as
+  an image default but saves Nano Banana 2.1 instead; `flow character create` keeps its own model
+  picker). With `nano-banana-3`, asking for a transparent background in the prompt returns an RGBA
+  PNG with transparent pixels. Image options: 14 `--aspect` ratios (`8:1`, `4:1`, `21:9`, `16:9`,
+  `3:2`, `4:3`, `5:4`, `1:8`, `1:4`, `9:16`, `2:3`, `3:4`, `4:5`, `1:1`), `--resolution 1k|2k`
+  (`nano-banana-3` only), `--thinking low|medium|high` (`nano-banana-2.1` and `nano-banana-3`),
+  and `--upscale 2k|4k|8k` (also on `flow download`: `2k` is free as of 2026-12-12 and needs no
+  `--max-credits`; `4k` and `8k` have unmeasured prices so they require `--max-credits > 0` — ask
+  the user first — and for `nano-banana-3` images Flow gates `4k` and `8k` behind a higher Google
+  plan, showing "Upgrade"). As of 2026-12-12 both image models cost 0 credits: Flow either
+  generates without asking or asks in chat with no Approve card ("Generating 2 images will cost 0
+  credits (Free). Do you want to proceed?"), so `flow image` without `--max-credits` already makes
+  and downloads 0-credit images (`"status": "done"`, `credits_spent` 0). Run it only when the user
+  wants the images. aistudio types the chat answer
+  itself: for 0 credits it says yes when the question plans the requested count, model and
+  aspect (a warning says "aistudio said yes"); for a price it returns `"status": "quoted"`
+  without `--max-credits`, or says yes when the price fits `--max-credits` and the plan matches,
+  exactly like a card (`"quote_source": "chat"`). Otherwise
   it types no and stops: `AGENT_REPLY` (free plan mismatch), `OVER_BUDGET` (re-run with the
   `--max-credits` its hint names, if the user accepts that price) or `PLAN_MISMATCH`; the
   `message` quotes Flow's question and nothing was generated or spent. Never answer Flow's chat
@@ -129,21 +141,23 @@ quotes and write each `'` as `'\''`.
   the project in Flow, never re-run it blindly: find the newest images with `flow media` and
   `flow download` them. A warning that Flow's reply "never reached aistudio" means the image was
   found in the project instead (its model and attachments were not checked: look at it). Video
-  models quote first (verified). Other image models are
-  refused until measured (`VALIDATION_ERROR` naming the model): use `-m nano-banana-2.1`.
+  models quote first (verified).
 - **Flow image batches (`flow image --prompts-file`).** The file is JSON Lines: one prompt per
   line, as a JSON string or `{"prompt": "..."}`; write a prompt's own line breaks as `\n` (a
   plain multi-line text file is not a batch file). `-o` must be an existing folder; files are
   `<number>-<words of the prompt>-<n>.jpg`, the number being the prompt's place in the file.
-  **With the free Nano Banana 2.1 the whole batch generates at once, with no quote and no
-  question: before running it, tell the user how many prompts it holds (each makes `--count`
-  images) and get their OK.** A big batch can also hit Flow's "unusual activity" limit
-  (`RATE_LIMITED`): do not loop, wait several minutes. Paid image models are currently refused
-  (see above); if one is ever allowed, the batch first quotes every prompt (nothing spent without
-  `--max-credits`), `"status": "quoted"` with `quote_credits` as the total, and `--max-credits`
-  is then the budget for the whole batch (over it: `OVER_BUDGET`, nothing approved). Ask the
-  user, then re-run with `--max-credits <quote_credits>`. `--ingredient` must be media ids
-  (a local file would be uploaded once per prompt). The prompts run one at a time and the first
+  **With 0-credit models (`nano-banana-3`, `nano-banana-2.1` as of 2026-12-12) the whole batch
+  generates in one run: before running it, tell the user how many prompts it holds (each makes
+  `--count` images) and get their OK.** A big batch can also hit Flow's "unusual activity" limit
+  (`RATE_LIMITED`): do not loop, wait several minutes. When Flow quotes a price, the batch first
+  quotes every prompt (nothing spent without `--max-credits`), `"status": "quoted"` with
+  `quote_credits` as the total, and `--max-credits` is then the budget for the whole batch (over
+  it: `OVER_BUDGET`, nothing approved). Ask the user, then re-run with
+  `--max-credits <quote_credits>`. With `--upscale 4k` or `8k`, `--max-credits > 0` is required up
+  front and shared across the batch (`--upscale 2k` is free). `--resolution`, `--thinking` and
+  `--upscale` apply to every prompt;
+  `--ingredient` must be media ids (a local file would be uploaded once per prompt). The prompts
+  run one at a time and the first
   error stops the batch; nothing is retried. The result has `results[]`, one per prompt, with
   `index`, `status` (`done`, `quoted`, `failed`, `timeout`, `not_run`), `media_ids`, `files`,
   `credits_spent` and, for the failure, `error`, plus `resume_at`. Report to the user which
@@ -282,6 +296,31 @@ quotes and write each `'` as `'\''`.
     quote for a Tool, so ask the user first; the result then has `credits_spent`. A template needs
     `--allow-remix` (ask first: opening it adds a remix). Saved files never overwrite without
     `--force`; a clash gets `-2` in its name.
+  - **Nano Banana 3 template tools (measured 0 credits, 2026-12-12).** Their code calls
+    `Flow.generate.imageLayers` / `svgLayers`, so each needs `--allow-remix --allow-spend` (ask the
+    user first). Ids from `flow tool list --kind template`; these recipes worked live:
+    - Sticker Maker (transparent PNG sticker; opens behind a quickstart dialog, press
+      "Write a Prompt" first): `flow tool use <id> --allow-remix --allow-spend --step-timeout 240
+      -o <dir> 'Write a Prompt' '3=<subject>' 'Die-cut vinyl' Generate '@Export' Export --json`
+      (styles: No style, Die-cut vinyl, Risograph, Woven patch, Polymer clay, Emblem). The sticker
+      arrives in `saved_to_flow` as an RGBA PNG.
+    - SVG Editor (an image split into editable layers): `flow tool use <id> --allow-remix
+      --allow-spend --step-timeout 240 -o <dir> 1 'Create a new image=<prompt>' Create
+      'Save to gallery' --json`. "Create from prompt" matches 2 controls, so press `1`. Saves
+      one RGBA PNG per object layer, the background plate and the composite; text stays a live
+      text layer (only in the composite).
+    - Image Extract (layers of an existing image, edit or upscale one layer, export it as PNG):
+      first run `flow tool use <id> --allow-remix --allow-spend` to see the controls (a fresh
+      remix shows "Select from Flow" / "Upload file" / "Try sample"). Then e.g.
+      `'Prompt to edit=<change>' 'Apply prompt edit' '?<text shown when done>' 'Export layer PNG'`.
+      "Apply prompt edit", "Upscale and enhance" and "Split" are slow: add a wait step before
+      exporting, or the export has the layer before the change.
+    - Others in the set (Parallax Poster, Blueprint Editor, Image Brush, Collage, Form Fill) are
+      not measured: list their controls first and check `credits_spent` afterwards.
+  - For transparent PNGs without a tool, `flow image -m nano-banana-3` with "on a fully
+    transparent background" in the prompt returns RGBA (measured). For one object removed, recoloured
+    or cut out of an existing image, Flow's image editor does it (0 credits measured) but aistudio
+    has no command for it yet: tell the user to use the image page in Flow.
   - Video made inside a Tool: a last frame passed to `Flow.generate.video` may be ignored (the clip
     is then made from the first frame only), and clips joined in the browser by recording playback
     have no duration in the file. Join clips on the computer instead, and check the result.

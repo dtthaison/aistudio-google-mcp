@@ -102,6 +102,8 @@ class Ui(Protocol):
 
     async def enabled(self, role: str, name: Name) -> list[bool]: ...
 
+    async def disabled(self, role: str, name: Name, *, exact: bool = False) -> bool: ...
+
     async def has_text(self, text: str) -> bool: ...
 
     async def pause(self, ms: int) -> None: ...
@@ -457,6 +459,16 @@ class PlaywrightUi:
                            and await element.get_attribute("aria-disabled") != "true"
                            and await element.is_enabled())
             return out
+
+        return await self._read(read)
+
+    async def disabled(self, role: str, name: Name, *, exact: bool = False) -> bool:
+        """Whether the first matching control is disabled (``disabled`` or ``aria-disabled``)."""
+        locator = self._role(role, name, exact).first
+
+        async def read() -> bool:
+            return (await locator.get_attribute("aria-disabled") == "true"
+                    or await locator.is_disabled())
 
         return await self._read(read)
 

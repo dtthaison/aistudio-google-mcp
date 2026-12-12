@@ -150,6 +150,10 @@ class FakePage:
     async def rename_character(self, pid, cid, name):
         self.calls.append(("rename", cid, name))
 
+    async def download_upscaled(self, pid, media_id, upscale):
+        self.calls.append(("upscale", pid, media_id, upscale))
+        return b"\x89PNG2k"
+
 
 def harness(**page_kw):
     pages, opened = [], []
@@ -592,3 +596,19 @@ async def test_upload_errors_map_files_to_ids(logged_in_profile, tmp_path):
                             end_frame=str(second), i_have_rights=True, out=tmp_path / "x.mp4",
                             **kw)
     assert "a.jpg=up1" in info.value.hint and "b.jpg=up2" in info.value.hint
+
+
+async def test_2k_upscale_works_without_max_credits_and_warns_if_credits_fall(logged_in_profile,
+                                                                              tmp_path):
+    profile = logged_in_profile()
+    store(profile)
+    kw, pages, _ = harness(credits=(1050, 1050))
+    out = tmp_path / "up.png"
+    res = await flow_download(profile, IMG, upscale="2k", out=out, **kw)
+    assert res["status"] == "done" and res["credits_spent"] == 0 and res["credits_left"] == 1050
+    assert "warnings" not in res and out.read_bytes() == b"\x89PNG2k"
+    assert ("upscale", PID, IMG, "2k") in pages[0].calls
+    kw_fell, _, _ = harness(credits=(1050, 1047))
+    res_fell = await flow_download(profile, IMG, upscale="2k", out=tmp_path / "up2.png", **kw_fell)
+    assert res_fell["credits_spent"] == 3
+    assert any("credits fell by 3" in w for w in res_fell["warnings"])

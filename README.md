@@ -87,7 +87,7 @@ tracks your working copy. `uv tool uninstall aistudio-py` removes it; your sessi
 | Build apps | `app list/get/recent/export/diff`, `gallery list/get` | free |
 | Build apps | `app create`, `app prompt` | your Build quota |
 | Media | `generate image/speech/music`, `transcribe` | your AI Studio quota |
-| Google Flow | `flow projects/media/download/credits`, `flow project create TITLE`, `flow scene ...`, `flow frame save` | free |
+| Google Flow | `flow projects/media/download/credits`, `flow project create TITLE`, `flow scene ...`, `flow frame save` | free (`download --upscale 2k` is free; `4k`/`8k` need `--max-credits`) |
 | Google Flow | `flow video/image/extend/edit`, `flow character ...` | Flow credits, only with `--max-credits` |
 | Google Flow | `flow storyboard FILE.yaml` (a whole scene from one file) | plan and quotes are free; Flow credits only with `--max-credits` |
 | Google Flow Music | `flow music list/get/download`, `flow credits --music` | free |
@@ -132,7 +132,10 @@ aistudio flow music list --search lofi         # your songs: id, title, length, 
 aistudio flow music get <song-id>              # its prompt and lyrics (free)
 aistudio flow music download <song-id> -o lofi.m4a   # a song you already have (free; --wav, --force)
 aistudio flow media --type video               # media ids in the "aistudio" Flow project
-aistudio flow image --prompts-file prompts.jsonl -o shots/   # one prompt per line; the free model makes ALL of them at once
+aistudio flow image "a red lighthouse at sunset" -m nano-banana-3 --aspect 21:9 --resolution 2k --thinking high -o lighthouse.png
+aistudio flow image "a glass teapot, transparent background" -m nano-banana-3 --aspect 1:1 -o teapot.png   # RGBA PNG with alpha
+aistudio flow download <image-media-id> --upscale 2k -o lighthouse-2k.png   # 2k is free; 4k/8k need --max-credits
+aistudio flow image --prompts-file prompts.jsonl -o shots/   # one prompt per line; 0-credit asks are answered yes
 aistudio flow image --prompts-file prompts.jsonl -o shots/ --start-at 3   # resume a stopped batch at prompt 3
 aistudio flow video "the apple starts rolling" --start-frame apple.jpg --i-have-rights --max-credits 10
 aistudio flow extend <media-id> "the apple rolls off the table"          # Omni Extend: shows Flow's quote, sends nothing
@@ -180,21 +183,30 @@ written `\n`; blank lines between entries are ignored.
 ```
 
 ```sh
-aistudio flow image --prompts-file prompts.jsonl -o shots/ -m nano-banana-2.1 --aspect 16:9
+aistudio flow image --prompts-file prompts.jsonl -o shots/ -m nano-banana-3 --aspect 16:9
 ```
 
 - The prompts run one at a time in one browser session. `-o` is an existing folder; files are
   `<number>-<words of the prompt>-<n>.jpg`, numbered by the prompt's place in the file, and an
   existing file is never overwritten without `--force`.
-- `-m`, `--aspect`, `--count`, `--character` and `--ingredient` apply to every prompt.
-  `--ingredient` takes Flow media ids, not local files.
-- **The free Nano Banana 2.1 generates every prompt at once, with no quote and no question.**
-  Count the lines before you run it. When Flow's agent asks in the chat instead ("will cost N
-  credits. Do you want to proceed?"), aistudio types the answer: yes when the plan matches and
-  N is 0 or fits `--max-credits`, otherwise no, and it stops with the question quoted.
-- A paid model is quoted for every prompt first, and nothing is spent without `--max-credits`.
+- `-m` (`nano-banana-3`, `nano-banana-2.1`; `nano-banana-pro` is retired for `flow image`, and
+  `nano-banana-2-lite` is not usable there because Flow saves 2.1 instead, though
+  `flow character create` keeps its own model picker), `--aspect` (14 image ratios, `8:1` to
+  `1:1`), `--count`, `--resolution` (`1k`|`2k`, Nano Banana 3 only), `--thinking`
+  (`low`|`medium`|`high`, Nano Banana 2.1 and 3), `--upscale` (`2k`|`4k`|`8k`; `2k` is free,
+  while `4k` and `8k` need `--max-credits` and, for Nano Banana 3 images, a higher Google plan),
+  `--character` and `--ingredient` apply to every prompt. `--ingredient` takes Flow media ids, not
+  local files. Asking for a transparent background in the prompt with Nano Banana 3 returns an
+  RGBA PNG with transparent pixels.
+- **0-credit image models generate every prompt in one run.** As of 2026-12-12, Nano Banana 3 and
+  Nano Banana 2.1 cost 0 credits. Count the lines before you run a batch.
+  When Flow's agent asks in the chat ("will cost N credits. Do you want to proceed?"), aistudio
+  types the answer: yes when the plan matches and N is 0 or fits `--max-credits`, otherwise no,
+  and it stops with the question quoted.
+- A priced request is quoted for every prompt first, and nothing is spent without `--max-credits`.
   That budget is for the whole batch: if the quotes add up to more, the batch is refused before
-  anything is approved.
+  anything is approved. With `--upscale 4k` or `8k`, `--max-credits` is required up front (Flow
+  does not quote its upscale price) and shared across the batch (`--upscale 2k` is free).
 - The first error stops the batch and nothing is retried. The output lists each prompt's status,
   media ids, files and credits spent, then `--start-at N`: run the same command with it to
   continue from prompt N (check the Flow project first; the prompt it stopped at may have been
@@ -322,10 +334,16 @@ takes no extra ingredients (not measured). New characters have no voice: set one
   account's quota. Catalog prices on 2026-10-07 were about $0.034 per image (the default
   model), $0.04 per music clip (`lyria-3-clip-preview`) and $0.08 per full song
   (`-m lyria-3.5`).
-- **Flow credits.** Nothing is spent without `--max-credits`. A run without it only shows Flow's
-  quote, and a quote above the budget is refused. Veo 3.1 Lite is about 10 credits, Fast 20 and
-  Quality 100. Free models (Nano Banana 2.1 images) generate at once and cost 0. aistudio reads
-  your credits before and after, and warns if Flow charged something other than its quote.
+- **Flow credits.** Nothing is spent without `--max-credits`. A priced run without it only shows
+  Flow's quote, and a quote above the budget is refused. Veo 3.1 Lite is about 10 credits, Fast
+  20 and Quality 100. For `flow image`, Flow quotes in chat before generating ("Confirm before
+  generating" must stay set to Always); 0-credit asks are answered yes when they match (Nano
+  Banana 3 and Nano Banana 2.1 cost 0 credits as of 2026-12-12; Nano Banana Pro is retired for
+  `flow image`, and Nano Banana 2 Lite is refused there because Flow saves 2.1 instead).
+  `--upscale 2k` on `flow image` or `flow download` is free (0 credits, measured 2026-12-12);
+  `--upscale 4k|8k` needs `--max-credits` because its price is unmeasured (and for Nano Banana 3
+  images Flow gates 4K and 8K behind a higher Google plan). aistudio reads your credits before
+  and after, and warns if Flow charged something other than expected.
   Normally the quote is Flow's structured request. When no reply can be read (Flow's chat
   moved to a WebChannel on 2026-11-11), aistudio reads the price from the card's own question
   instead (`"quote_source": "page"` in the JSON, and a warning); every check and the

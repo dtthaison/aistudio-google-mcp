@@ -4,6 +4,8 @@ Every command with a budget option must leave it unset by default and never requ
 means "quote only". A default would make a plain run spend, so this test walks the whole CLI.
 """
 
+import json
+
 import click
 from click.testing import CliRunner
 
@@ -43,8 +45,20 @@ def test_the_paid_commands_have_a_budget_option():
     names = {path for path, command in commands(cli)
              if any(BUDGET_OPTIONS & set(p.opts) for p in command.params
                     if isinstance(p, click.Option))}
-    assert {"aistudio flow video", "aistudio flow image", "aistudio flow extend",
-            "aistudio flow edit", "aistudio flow storyboard"} <= names
+    assert {"aistudio flow video", "aistudio flow image", "aistudio flow download",
+            "aistudio flow extend", "aistudio flow edit", "aistudio flow storyboard"} <= names
+
+
+def test_upscale_options_have_no_default_and_pair_with_a_budget_option():
+    upscale_cmds = {}
+    for path, command in commands(cli):
+        opts = {opt: p for p in command.params if isinstance(p, click.Option) for opt in p.opts}
+        if "--upscale" in opts:
+            upscale_cmds[path] = opts
+    assert set(upscale_cmds) == {"aistudio flow image", "aistudio flow download"}
+    for path, opts in upscale_cmds.items():
+        assert opts["--upscale"].default in (None, NO_DEFAULT), path
+        assert BUDGET_OPTIONS & set(opts), path
 
 
 def test_a_planted_default_is_caught():
@@ -84,3 +98,32 @@ def test_a_batch_without_max_credits_never_gets_a_budget(logged_in_profile, monk
                                       str(out), "--json"])
     assert result.exit_code == 0, result.output
     assert seen == [None]
+
+
+def test_upscale_without_max_credits_is_refused(logged_in_profile, monkeypatch, tmp_path):
+    logged_in_profile()
+    prompts = tmp_path / "p.jsonl"
+    prompts.write_text('"an apple"\n')
+    out = tmp_path / "out"
+    out.mkdir()
+    for size in ("4k", "8k"):
+        for argv in (
+            ["flow", "image", "an apple", "--upscale", size, "--json"],
+            ["flow", "image", "--prompts-file", str(prompts), "-o", str(out), "--upscale", size,
+             "--json"],
+            ["flow", "download", "m1", "--upscale", size, "--json"],
+        ):
+            res = CliRunner().invoke(cli, argv)
+            assert res.exit_code == 1, res.output
+            assert json.loads(res.stdout)["code"] == "VALIDATION_ERROR"
+    seen = []
+
+    async def download(_profile, media_id, **kwargs):
+        seen.append((media_id, kwargs["upscale"], kwargs["max_credits"]))
+        return {"status": "done", "files": [], "project": "p1", "credits_spent": 0,
+                "credits_left": 1050}
+
+    monkeypatch.setattr("aistudio.cli.flow_cmd.flow_download", download)
+    res = CliRunner().invoke(cli, ["flow", "download", "m1", "--upscale", "2k", "--json"])
+    assert res.exit_code == 0, res.output
+    assert seen == [("m1", "2k", None)]

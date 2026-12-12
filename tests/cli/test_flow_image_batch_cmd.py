@@ -61,7 +61,8 @@ def test_the_batch_passes_every_option(logged_in_profile, monkeypatch, files):
     assert kwargs == {
         "out": folder, "overwrite": True, "start_at": 2, "model": "nano-banana-2.1",
         "aspect": "9:16", "count": 2, "max_credits": 6, "project": "p1", "timeout_s": 300.0,
-        "visible": True, "ingredients": ["m1"], "characters": ["Robo"], "on_start": None}
+        "visible": True, "ingredients": ["m1"], "characters": ["Robo"], "on_start": None,
+        "resolution": None, "thinking": None, "upscale": None}
 
 
 def test_the_batch_needs_a_folder_and_excludes_a_single_prompt(logged_in_profile, monkeypatch,

@@ -729,3 +729,88 @@ def test_the_confirm_setting_matches_flows_current_and_old_names():
     assert ASKS_FIRST.search("Always - ask for confirmation before generating")
     assert not ASKS_FIRST.search("Always approve in project")
     assert not ASKS_FIRST.search("Never info")
+
+
+async def test_read_defaults_reads_image_resolution_and_thinking(fake_ui):
+    shown = "image Image defaults \U0001f34c Nano Banana 3, 21:9, 1 output arrow_forward"
+    radios = {("radio", name): [True] for name in ("^1k$", "^2k$", "^low$", "^medium$", "^high$")}
+    ui = fake_ui(
+        visible={**GEAR, **radios},
+        inner={IMAGE_ROW: [shown]},
+        checks={ALWAYS: [True], ("radio", "^2k$", 0): [True], ("radio", "^high$", 0): [True]},
+        url=f"https://flow.google.com/project/{PID}",
+    )
+    defaults = await FlowPage(ui).read_defaults("image")
+    assert defaults == Defaults("Nano Banana 3", "21:9", 1, resolution="2k", thinking="high")
+    assert defaults.asks is True
+    assert ("activate", "button", r"^Image defaults\b", 0) in ui.ops
+
+
+async def test_download_upscaled_decodes_sprcad_reply(fake_ui):
+    import base64
+
+    from aistudio._flow.page import UPSCALE_TIMEOUT_S
+    from aistudio.exceptions import BrowserError
+
+    edit_url = f"https://flow.google.com/project/{PID}/edit/m1"
+    encoded = base64.b64encode(b"\x89PNG2k").decode()
+    menu = {("menuitem", "."): [["1K Original size (1K)", "2K Upscaled", "4K Upscaled"]]}
+    ui = fake_ui({"SPrCad": [poll("SPrCad", [["m1", "a lighthouse"], encoded])]},
+                 labels=menu, url=edit_url)
+    data = await FlowPage(ui).download_upscaled(PID, "m1", "2k")
+    assert data == b"\x89PNG2k"
+    assert ui.ops == [
+        ("goto", edit_url),
+        ("click", "button", "Download media", 0),
+        ("click", "menuitem", "2K Upscaled", 0),
+    ]
+    assert ui.waits == [("SPrCad", UPSCALE_TIMEOUT_S)]
+    empty = fake_ui({"SPrCad": [poll("SPrCad", [["m1"], ""])]}, labels=menu, url=edit_url)
+    with pytest.raises(BrowserError) as info:
+        await FlowPage(empty).download_upscaled(PID, "m1", "2k")
+    assert "no upscaled image" in info.value.message
+    wrong = fake_ui(url=f"https://flow.google.com/project/{PID}")
+    with pytest.raises(BrowserError):
+        await FlowPage(wrong).download_upscaled(PID, "m1", "2k")
+    assert wrong.ops == [("goto", edit_url)]
+
+
+async def test_download_upscaled_refuses_when_image_is_already_that_size(fake_ui):
+    from aistudio.exceptions import ValidationError
+
+    edit_url = f"https://flow.google.com/project/{PID}/edit/m1"
+    menu = {("menuitem", "."): [["2K Original size (2K)", "4K Upscaled Upgrade",
+                                 "8K Upscaled Upgrade"]]}
+    ui = fake_ui(labels=menu, url=edit_url)
+    with pytest.raises(ValidationError) as info:
+        await FlowPage(ui).download_upscaled(PID, "m1", "2k")
+    assert info.value.message == "this image is already 2k; download it without --upscale"
+    assert not any(op[:2] == ("click", "menuitem") for op in ui.ops)
+    assert ui.waits == []
+
+
+async def test_download_upscaled_refuses_upgrade_gated_item(fake_ui):
+    from aistudio.exceptions import ValidationError
+
+    edit_url = f"https://flow.google.com/project/{PID}/edit/m1"
+    by_disabled = fake_ui(
+        labels={("menuitem", "."): [["1K Original size (1K)", "2K Upscaled", "4K Upscaled"]]},
+        disabled={("menuitem", "4K Upscaled"): [True]},
+        url=edit_url,
+    )
+    with pytest.raises(ValidationError) as info:
+        await FlowPage(by_disabled).download_upscaled(PID, "m1", "4k")
+    assert info.value.message == (
+        "Flow offers 4k upscale for this image only on a higher Google plan "
+        "(the menu says Upgrade)"
+    )
+    assert by_disabled.waits == []
+    by_caption = fake_ui(
+        labels={("menuitem", "."): [["2K Original size (2K)", "4K Upscaled Upgrade",
+                                     "8K Upscaled Upgrade"]]},
+        url=edit_url,
+    )
+    with pytest.raises(ValidationError) as info:
+        await FlowPage(by_caption).download_upscaled(PID, "m1", "8k")
+    assert "8k upscale" in info.value.message and "Upgrade" in info.value.message
+    assert by_caption.waits == []
