@@ -1594,7 +1594,7 @@ made-up bodies of the same shape (`prompt_wire` in `tests/conftest.py`).
   - **1K image** (Nano Banana 2.1, or Nano Banana 3 at `1k`): **"1K Original size (1K)"**,
     **"2K Upscaled"** and **"4K Upscaled"** (for Nano Banana 3 images, 4K shows caption
     **"Upgrade"** and is a disabled `button[role=menuitem][disabled]` on this account's plan;
-    enabled for a Nano Banana 2.1 image).
+    also disabled with "Upgrade" for an older Nano Banana 2.1 image, measured 2026-12-12).
   - **2K image** (Nano Banana 3 default): **"2K Original size (2K)"**, **"4K Upscaled"**
     (disabled, "Upgrade") and **"8K Upscaled"** (disabled, "Upgrade").
   - **No browser download event.** Clicking **"2K Upscaled"** sends one `batchexecute` RPC
@@ -1615,9 +1615,23 @@ made-up bodies of the same shape (`prompt_wire` in `tests/conftest.py`).
   | Upscale 1K -> 2K (Download media > 2K Upscaled) | 2986x1280 from 1493x640, via SPrCad reply | 0 |
   | Upscale to 4K/8K of an NB3 image | menu says Upgrade (disabled on this account's plan) | - |
   | NB 2 Lite as image default | Flow saves 2.1 instead | - |
+  | Upscale to 4K of an NB 2.1 1K image | menu says Upgrade too | - |
+  | Image editor: segment "Birch trees" > Remove > "Apply 1 change" (NB3) | new media, trees gone | 0 |
+  | Sticker Maker: Write a Prompt, Die-cut vinyl, Generate | RGBA 1024x1024, 63% transparent, saved to Flow | 0 |
+  | SVG Editor: Create from prompt, Save to gallery | 4 images: sun and bicycle layers (RGBA), background plate, full composite; the text "RIDE" stays a live text layer | 0 |
+  | Image Extract: sample, Export layer PNG | the "Running Dog" cut-out layer (RGBA) | 0 |
 - **Named object segments in the image editor.** The image editor detects named segments on the
   image (`button.segment-box` elements whose `aria-label` is the detected object's name);
-  clicking a segment offers **Edit**, **Extract**, **Color** and **Remove**.
+  clicking a segment offers **Edit**, **Extract**, **Color** and **Remove**. Remove puts a chip
+  ("Remove the birch trees") in the box "What do you want to change?"; the box's button reads
+  **"Apply 1 change"** (a synthetic JS click is ignored; a real pointer click works) and makes a
+  new media (a new `/edit/<media_id>`). The box's Settings trigger shows the model (Nano Banana 3
+  by default; 2 Lite, 2.1 and 3 offered) and "Generating will use 0 credits".
 - **New Google template Flow Tools (8 added).** `flow tool list --kind template` now includes 8
   new Google templates: **SVG Editor**, **Image Extract**, **Parallax Poster**, **Blueprint
-  Editor**, **Image Brush**, **Collage**, **Sticker Maker** and **Form Fill**.
+  Editor**, **Image Brush**, **Collage**, **Sticker Maker** and **Form Fill**. Their code calls
+  new Flow APIs `Flow.generate.imageLayers` and `Flow.generate.svgLayers`, so `flow tool use`
+  needs `--allow-spend`; every open of a template adds a "Remix of <name>" to the user's tools.
+  Sticker Maker opens behind a quickstart dialog ("Import Images" / "Write a Prompt"): press one
+  of them first. Slow AI steps (Image Extract's "Apply prompt edit", "Upscale and enhance") keep
+  running after the step returns; wait with `@LABEL` or `?TEXT` before exporting.
