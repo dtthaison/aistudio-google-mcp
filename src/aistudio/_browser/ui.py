@@ -13,6 +13,7 @@ import logging
 import mimetypes
 import re
 import sys
+import tempfile
 from collections import defaultdict
 from collections.abc import AsyncIterator, Awaitable, Callable, Mapping
 from dataclasses import dataclass
@@ -86,6 +87,8 @@ class Ui(Protocol):
     async def wait_enabled(self, role: str, name: Name, *, timeout_s: float = 30.0) -> None: ...
 
     async def click(self, role: str, name: Name, *, exact: bool = False, nth: int = 0) -> None: ...
+
+    async def download_by_click(self, role: str, name: Name, *, timeout_s: float) -> bytes: ...
 
     async def fill(self, role: str, name: Name, text: str) -> None: ...
 
@@ -416,6 +419,26 @@ class PlaywrightUi:
     async def click(self, role: str, name: Name, *, exact: bool = False, nth: int = 0) -> None:
         locator = self._role(role, name, exact).nth(nth)
         await self._act(role, name, lambda: locator.click(timeout=CONTROL_TIMEOUT_MS))
+
+    async def download_by_click(self, role: str, name: Name, *, timeout_s: float) -> bytes:
+        async def receive() -> bytes:
+            async with self._page.expect_download(timeout=timeout_s * 1000) as event:
+                await self.click(role, name, exact=True)
+            download = await event.value
+            with tempfile.TemporaryDirectory() as folder:
+                # save_as also streams the file from a remote browser.
+                target = Path(folder) / "download"
+                await download.save_as(str(target))
+                return target.read_bytes()
+
+        try:
+            return await asyncio.wait_for(receive(), timeout=timeout_s)
+        except AIStudioError:
+            raise
+        except Exception as exc:  # Playwright timeouts, closed windows or failed downloads
+            raise BrowserError(f"Flow did not deliver the download for {_describe(role, name)}",
+                               hint="check the image and your credits in Flow before retrying") \
+                from exc
 
     async def fill(self, role: str, name: Name, text: str) -> None:
         locator = self._role(role, name).first

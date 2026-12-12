@@ -8,8 +8,16 @@ from dataclasses import dataclass
 from aistudio._flow.rows import Plan, Quote
 from aistudio.exceptions import OverBudgetError, ValidationError
 
-ASPECTS = {"video": ("16:9", "9:16"), "image": ("16:9", "4:3", "1:1", "3:4", "9:16")}
+ASPECTS = {
+    "video": ("16:9", "9:16"),
+    "image": ("8:1", "4:1", "21:9", "16:9", "3:2", "4:3", "5:4", "1:8", "1:4", "9:16",
+              "2:3", "3:4", "4:5", "1:1"),
+}
 COUNTS = (1, 2, 3, 4)
+RESOLUTIONS = ("1k", "2k")
+THINKING_LEVELS = ("low", "medium", "high")
+UPSCALE_SIZES = ("2k", "4k")
+RETIRED_IMAGE_MODEL = "nano-banana-pro"
 
 
 @dataclass(frozen=True)
@@ -18,6 +26,8 @@ class FlowModel:
     label: str  # as Flow's model picker shows it
     kind: str  # "video" | "image"
     durations: tuple[int, ...] = ()
+    resolutions: tuple[str, ...] = ()
+    thinking_levels: tuple[str, ...] = ()
 
 
 MODELS = (
@@ -26,8 +36,10 @@ MODELS = (
     FlowModel("veo-3.1-lite", "Veo 3.1 - Lite", "video", (4, 6, 8)),
     FlowModel("veo-3.1-fast", "Veo 3.1 - Fast", "video", (4, 6, 8)),
     FlowModel("veo-3.1-quality", "Veo 3.1 - Quality", "video", (8,)),
-    FlowModel("nano-banana-2.1", "Nano Banana 2.1", "image"),
-    FlowModel("nano-banana-pro", "Nano Banana Pro", "image"),
+    FlowModel("nano-banana-2-lite", "Nano Banana 2 Lite", "image"),
+    FlowModel("nano-banana-2.1", "Nano Banana 2.1", "image", thinking_levels=THINKING_LEVELS),
+    FlowModel("nano-banana-3", "Nano Banana 3", "image", resolutions=RESOLUTIONS,
+              thinking_levels=THINKING_LEVELS),
 )
 
 
@@ -53,6 +65,9 @@ def label_to_id(label: str) -> str:
 
 def find_model(model_id: str, kind: str) -> FlowModel:
     wanted = model_id.strip().lower()
+    if kind == "image" and wanted == RETIRED_IMAGE_MODEL:
+        raise ValidationError("Flow retired Nano Banana Pro for image generation in Dec 2026",
+                              hint="use -m nano-banana-3")
     for model in MODELS:
         if model.id == wanted:
             if model.kind != kind:
@@ -64,7 +79,8 @@ def find_model(model_id: str, kind: str) -> FlowModel:
 
 
 def check_options(kind: str, model: FlowModel | None, aspect: str | None, count: int | None,
-                  duration: int | None) -> None:
+                  duration: int | None, *, resolution: str | None = None,
+                  thinking: str | None = None) -> None:
     if aspect is not None and aspect not in ASPECTS[kind]:
         raise ValidationError(f"Flow {kind}s come in {', '.join(ASPECTS[kind])}, not {aspect}")
     if count is not None and count not in COUNTS:
@@ -77,20 +93,50 @@ def check_options(kind: str, model: FlowModel | None, aspect: str | None, count:
             name = model.id if model else "Flow"
             raise ValidationError(f"{name} makes {', '.join(map(str, allowed))}-second videos, "
                                   f"not {duration}")
+    for option, value, choices, supported in (
+        ("resolution", resolution, RESOLUTIONS, model.resolutions if model else ()),
+        ("thinking", thinking, THINKING_LEVELS, model.thinking_levels if model else ()),
+    ):
+        if value is None:
+            continue
+        if kind != "image":
+            raise ValidationError(f"--{option} is only available for Flow images")
+        if value not in choices:
+            raise ValidationError(f"--{option} must be one of {', '.join(choices)}")
+        if model is not None and value not in supported:
+            offered = ", ".join(m.id for m in MODELS if (
+                m.resolutions if option == "resolution" else m.thinking_levels))
+            raise ValidationError(f"{model.label} does not support --{option}",
+                                  hint=f"choose a model that supports it: {offered}")
+
+
+def check_upscale(kind: str, upscale: str | None, max_credits: int | None) -> None:
+    if upscale is None:
+        return
+    if kind != "image":
+        raise ValidationError("--upscale is only available for Flow images")
+    if upscale not in UPSCALE_SIZES:
+        raise ValidationError(f"--upscale must be one of {', '.join(UPSCALE_SIZES)}")
+    if max_credits is None or max_credits <= 0:
+        raise ValidationError("--upscale requires --max-credits greater than 0",
+                              hint="Flow's upscale price is unmeasured")
 
 
 def instruction(kind: str, prompt: str, *, count: int, model_label: str | None,
-                seconds: int | None, aspect: str | None) -> str:
+                seconds: int | None, aspect: str | None, resolution: str | None = None,
+                thinking: str | None = None) -> str:
     prompt = " ".join(prompt.split())  # typing a newline presses Enter, which submits
     noun = kind if count == 1 else f"{kind}s"
     length = f"{seconds}-second " if seconds else ""
     model = f" with {model_label}" if model_label else ""
     shape = f" in {aspect}" if aspect else ""
+    size = f" at {resolution} resolution" if resolution else ""
+    depth = f" with {thinking} thinking" if thinking else ""
     # Flow's agent remembers rejected requests across sessions and then declined to ask again
     # ("you've cancelled … multiple times … I'm holding off"; live, 2026-11-02). aistudio
     # rejects every quote-only run, so each request says it stands alone.
-    return (f"Generate exactly {count} {length}{noun}{model}{shape}. Do not make a storyboard "
-            f"or any other {kind}s. {FRESH_REQUEST} Prompt: {prompt}")
+    return (f"Generate exactly {count} {length}{noun}{model}{shape}{size}{depth}. Do not make a "
+            f"storyboard or any other {kind}s. {FRESH_REQUEST} Prompt: {prompt}")
 
 
 FRESH_REQUEST = ("This is a new request: earlier cancelled requests do not apply, so ask for "
@@ -149,15 +195,11 @@ PRICES = {("character", "Nano Banana 2.1"): 0, ("character", "Nano Banana Pro"):
           ("body", "Nano Banana 2.1"): 0,
           ("extend", "Veo 3.1 - Lite"): 10,
           ("edit", "Omni 1.1 Flash"): 20}  # an 8-second source clip (the only one measured)
-# The character page's "Select model family" (2 Lite is offered there only, not as a Flow
-# image default), by CLI id.
+# The character page's separate "Select model family" picker, by CLI id.
 CHARACTER_MODELS = {"nano-banana-2.1": "Nano Banana 2.1", "nano-banana-pro": "Nano Banana Pro",
                     "nano-banana-2-lite": "Nano Banana 2 Lite"}
 EDIT_MEASURED_SECONDS = 8  # the edit price above is for clips of this length only
 EDIT_MEASURED_SOURCES = {"veo_3_1_t2v_lite"}  # ...and made by this model (16:9, measured)
-# Image models Flow's agent is known to generate with at once (no quote), and their price.
-# Another image model may also skip the quote, at an unknown price, so it is refused.
-FREE_WITHOUT_ASKING = {"Nano Banana 2.1": 0}
 
 
 def check_direct_spend(action: str, model_label: str, max_credits: int | None) -> int:

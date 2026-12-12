@@ -21,7 +21,7 @@ from pathlib import Path
 from typing import Any
 
 from aistudio._browser.ui import ResponseLog, Ui
-from aistudio._flow.models import ASPECTS
+from aistudio._flow.models import ASPECTS, RESOLUTIONS, THINKING_LEVELS
 from aistudio._flow.rows import (
     BODY_SLOT,
     PORTRAIT_SLOT,
@@ -132,6 +132,11 @@ ACCOUNT_POLLS = 6  # x 500 ms for "Account details" on the home page before open
 # menuitemradio items ("1:1 Profile", "16:9 Widescreen", ...). Video defaults keep the radios.
 ASPECT_MENU = re.compile(r"^Aspect ratio: ")
 ASPECT_ITEM_ROLE = "menuitemradio"
+IMAGE_RESOLUTION_RADIOS = {value: re.compile(rf"^{value}$", re.I) for value in RESOLUTIONS}
+IMAGE_THINKING_RADIOS = {value: re.compile(rf"^{value}$", re.I) for value in THINKING_LEVELS}
+DOWNLOAD_MEDIA = "Download media"
+UPSCALE_ITEMS = {"2k": "2K Upscaled", "4k": "4K Upscaled"}
+UPSCALE_TIMEOUT_S = 180.0
 INGREDIENTS = "Add ingredients to the prompt box"
 UPLOAD_MEDIA = "Upload media"
 AGREE = "I agree"  # Flow's "Rights to use this image" dialog
@@ -264,6 +269,8 @@ class Defaults:
     # "Confirm before generating: Always". With "Never" Flow spends without asking, so the CLI
     # refuses to send anything. Read only; never changed by aistudio.
     asks: bool = field(default=True, compare=False)
+    resolution: str | None = None
+    thinking: str | None = None
 
 
 @dataclass(frozen=True)
@@ -298,7 +305,8 @@ class ChatAsk:
 _CHAT_ASK = re.compile(r"Generating (\d+) (image|video)s? will cost ([\d,]+) credits?\b[^?]*?"
                        r"Do you want to proceed\?", re.I)
 _CHAT_ASK_PLAN = re.compile(r"I will generate \d+ (?:\S+ )?(?:image|video)s? using (.+?)"
-                            r"(?: in (\d+:\d+) aspect ratio)?(?:,|\.(?:\s|$)| to | with )", re.I)
+                            r"(?: in (\d+:\d+) aspect ratio)?(?:,|\.(?:\s|$)| to | with | at )",
+                            re.I)
 
 
 def chat_ask(text: str) -> ChatAsk | None:
@@ -363,7 +371,7 @@ def _count_name(count: int) -> re.Pattern[str]:
 def _group(kind: str, aspect: str | None = None) -> int:
     """Index of a tune control: shared names (16:9, 9:16, xN) appear once per group."""
     if aspect is not None and aspect not in ("16:9", "9:16"):
-        return 0  # only images offer 4:3, 1:1 and 3:4
+        return 0  # only images offer the other ratios
     return GROUP[kind]
 
 
@@ -500,6 +508,7 @@ class FlowPage:
 
     async def read_defaults(self, kind: str) -> Defaults:
         listed = await self._open_settings()
+        resolution = thinking = None
         if listed:
             asks = await self._ui.checked("radio", ASKS_FIRST)
             shown = _defaults_row(await self._ui.inner_text("button", DEFAULTS_ROW[kind]))
@@ -509,11 +518,23 @@ class FlowPage:
             aspect = await self._checked_one(kind, ASPECTS[kind], _aspect_name, aspect=True)
             count = await self._checked_one(kind, (1, 2, 3, 4), _count_name, aspect=False)
             asks = await self._ui.checked("radio", ASKS_FIRST)
+        if kind == "image" and model:
+            if listed:
+                await self._open_defaults_page(kind)
+            resolution = await self._checked_image_radio(IMAGE_RESOLUTION_RADIOS)
+            thinking = await self._checked_image_radio(IMAGE_THINKING_RADIOS)
         await self._close_tune()
         if not model or aspect is None or count is None:
             raise BrowserError(f"could not read Flow's {kind} defaults",
                                hint="re-run; if it persists, the Flow UI changed")
-        return Defaults(model, str(aspect), int(count), asks=asks)
+        return Defaults(model, str(aspect), int(count), asks=asks,
+                        resolution=resolution, thinking=thinking)
+
+    async def _checked_image_radio(self, radios: dict[str, re.Pattern[str]]) -> str | None:
+        for value, name in radios.items():
+            if await self._ui.visible("radio", name) and await self._ui.checked("radio", name):
+                return value
+        return None
 
     async def apply_defaults(self, kind: str, wanted: Defaults) -> None:
         if await self._open_settings():
@@ -521,7 +542,9 @@ class FlowPage:
         else:
             await self._choose_tune(kind, wanted)
         await self._close_tune()
-        if await self.read_defaults(kind) != wanted:
+        actual = await self.read_defaults(kind)
+        if actual != dataclasses.replace(wanted, resolution=wanted.resolution or actual.resolution,
+                                          thinking=wanted.thinking or actual.thinking):
             raise BrowserError(f"Flow's {kind} settings did not take effect",
                                hint="re-run; if it persists, the Flow UI changed")
 
@@ -539,30 +562,42 @@ class FlowPage:
         await self._ui.pause(1200)
         return False
 
-    async def _choose_defaults(self, kind: str, wanted: Defaults) -> None:
-        """Agent settings list: open the kind's page and pick what differs. Flow saves each
-        choice at once (a Kcr7Ub call, live 2026-11-23), so there is no Save to press. The model
-        radios ignore Enter and need a click event; the aspect and count radios take Enter."""
+    async def _open_defaults_page(self, kind: str) -> None:
         await self._ui.activate("button", DEFAULTS_ROW[kind])
         await self._ui.pause(1000)
+
+    async def _choose_defaults(self, kind: str, wanted: Defaults) -> None:
+        """Pick changed defaults. Flow saves each choice at once (a Kcr7Ub call)."""
+        await self._open_defaults_page(kind)
         model = re.compile(rf"(?:^|\s){re.escape(wanted.model)}(?:\s+Leaving\b.*)?$")
-        menu = await self._ui.visible("button", ASPECT_MENU)  # image aspect, live 2026-12-04
-        aspect = None if menu else _aspect_name(wanted.aspect)
-        for name, by_event in ((model, True), (aspect, False), (_count_name(wanted.count), False)):
-            if name is None:
-                await self._choose_aspect_menu(kind, wanted.aspect)
-                continue
-            if await self._ui.checked("radio", name):
-                continue
-            async with self._ui.responses(marker=FLOW_RPC) as log:
-                if by_event:
-                    await self._ui.dispatch_click("radio", name)
-                else:
-                    await self._ui.activate("radio", name)
-                saved = await log.next(SAVE_METHOD, timeout_s=SAVE_TIMEOUT_S)
-            if saved is None or saved.status >= 400:
-                raise BrowserError(f"Flow did not save the {kind} settings",
-                                   hint="re-run; if it persists, the Flow UI changed")
+        await self._save_default_radio(kind, model, by_event=True)
+        if await self._ui.visible("button", ASPECT_MENU):
+            await self._choose_aspect_menu(kind, wanted.aspect)
+        else:
+            await self._save_default_radio(kind, _aspect_name(wanted.aspect))
+        await self._save_default_radio(kind, _count_name(wanted.count))
+        for name in self._image_tuning_radios(wanted):
+            await self._save_default_radio(kind, name, by_event=True)
+
+    async def _save_default_radio(self, kind: str, name: re.Pattern[str], *,
+                                  by_event: bool = False) -> None:
+        if await self._ui.checked("radio", name):
+            return
+        async with self._ui.responses(marker=FLOW_RPC) as log:
+            if by_event:
+                await self._ui.dispatch_click("radio", name)
+            else:
+                await self._ui.activate("radio", name)
+            saved = await log.next(SAVE_METHOD, timeout_s=SAVE_TIMEOUT_S)
+        if saved is None or saved.status >= 400:
+            raise BrowserError(f"Flow did not save the {kind} settings",
+                               hint="re-run; if it persists, the Flow UI changed")
+
+    @staticmethod
+    def _image_tuning_radios(wanted: Defaults) -> list[re.Pattern[str]]:
+        return [radios[value] for radios, value in ((IMAGE_RESOLUTION_RADIOS, wanted.resolution),
+                                                   (IMAGE_THINKING_RADIOS, wanted.thinking))
+                if value is not None]
 
     async def _choose_aspect_menu(self, kind: str, aspect: str) -> None:
         """Image defaults (live 2026-12-04): the aspect is a menu button, "Aspect ratio: 16:9",
@@ -589,6 +624,9 @@ class FlowPage:
         await self._ui.activate(TUNE_ROLE, _aspect_name(wanted.aspect),
                                 nth=_group(kind, wanted.aspect))
         await self._ui.activate(TUNE_ROLE, _count_name(wanted.count), nth=_group(kind))
+        for name in self._image_tuning_radios(wanted):
+            if not await self._ui.checked(TUNE_ROLE, name):
+                await self._ui.dispatch_click(TUNE_ROLE, name)
         async with self._ui.responses(marker=FLOW_RPC) as log:
             await self._ui.activate("button", SAVE, exact=True)
             saved = await log.next(SAVE_METHOD, timeout_s=SAVE_TIMEOUT_S)
@@ -1007,6 +1045,15 @@ class FlowPage:
                                hint="re-run; if it persists, the Flow UI changed")
         records = media_records("as29s", decode_batch(text).get("as29s"))
         return next((r for r in records if r.media_id == media_id), None)
+
+    async def download_upscaled(self, project_id: str, media_id: str, upscale: str) -> bytes:
+        """Select the upscale download on the image page and capture the browser's file."""
+        await self._ui.goto(f"{PROJECT_URL.format(id=project_id)}/edit/{media_id}")
+        if not self._ui.current_url().split("?", 1)[0].endswith(f"/edit/{media_id}"):
+            raise BrowserError("Flow opened a different image; nothing was upscaled")
+        await self._ui.click("button", DOWNLOAD_MEDIA, exact=True)
+        return await self._ui.download_by_click("menuitem", UPSCALE_ITEMS[upscale],
+                                                timeout_s=UPSCALE_TIMEOUT_S)
 
     async def upload(self, path: Path, known_ids: set[str] | frozenset[str] = frozenset()) -> str:
         """Upload a local file (the caller has the person's --i-have-rights)."""
@@ -1709,6 +1756,10 @@ class FlowPage:
     async def _checked_one(self, kind, values, name, *, aspect: bool):
         for value in values:
             nth = _group(kind, value if aspect else None)
+            # The older tune panel can lack the ratios added to the image aspect menu.
+            if (aspect and kind == "image" and value not in ("16:9", "4:3", "1:1", "3:4", "9:16")
+                    and not await self._ui.visible(TUNE_ROLE, name(value))):
+                continue
             if await self._ui.checked(TUNE_ROLE, name(value), nth=nth):
                 return value
         return None

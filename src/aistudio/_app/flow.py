@@ -8,7 +8,7 @@ import dataclasses
 import re
 import shlex
 import unicodedata
-from collections.abc import AsyncIterator, Callable
+from collections.abc import AsyncIterator, Awaitable, Callable
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
@@ -19,12 +19,12 @@ from aistudio._flow.models import (
     CHARACTER_MODELS,
     EDIT_MEASURED_SECONDS,
     EDIT_MEASURED_SOURCES,
-    FREE_WITHOUT_ASKING,
     MODEL_KEYS,
     Decision,
     Expect,
     check_direct_spend,
     check_options,
+    check_upscale,
     decide,
     find_model,
     instruction,
@@ -111,6 +111,9 @@ async def flow_generate(
     aspect: str | None = None,
     count: int | None = None,
     duration: int | None = None,
+    resolution: str | None = None,
+    thinking: str | None = None,
+    upscale: str | None = None,
     max_credits: int | None = None,
     project: str | None = None,
     out: Path | None = None,
@@ -138,7 +141,9 @@ async def flow_generate(
         raise ValidationError("--max-credits must be 0 or more")
     project_id = _project_id(project) if project else None
     flow_model = find_model(model, kind) if model else None
-    check_options(kind, flow_model, aspect, count, duration)
+    check_options(kind, flow_model, aspect, count, duration, resolution=resolution,
+                  thinking=thinking)
+    check_upscale(kind, upscale, max_credits)
     _check_output(out, count or 1, overwrite, into_folder=stem is not None)
     warnings: list[str] = []
     if on_start:
@@ -164,18 +169,20 @@ async def flow_generate(
                 "Flow's agent is set to generate without asking first",
                 hint="in Flow's settings set 'Confirm before generating' to Always; with Never, "
                      "any prompt can spend credits. Nothing was sent")
-        wanted = Defaults(flow_model.label if flow_model else previous.model,
-                          aspect or previous.aspect, count or previous.count)
+        if flow_model is None:
+            default = model_by_label(previous.model)
+            if default is None and (resolution is not None or thinking is not None):
+                raise ValidationError(f"cannot check image options for Flow's default model "
+                                      f"{previous.model!r}", hint="choose a model with --model")
+            check_options(kind, default, None, None, duration, resolution=resolution,
+                          thinking=thinking)
+        label = flow_model.label if flow_model else previous.model
+        same_model = label == previous.model
+        wanted = Defaults(label, aspect or previous.aspect, count or previous.count,
+                          resolution=resolution or (previous.resolution if same_model else None),
+                          thinking=thinking or (previous.thinking if same_model else None))
         # the count may come from Flow's defaults
         _check_output(out, wanted.count, overwrite, into_folder=stem is not None)
-        if kind == "image" and wanted.model not in FREE_WITHOUT_ASKING:
-            raise ValidationError(
-                f"aistudio has not measured whether Flow asks before generating with "
-                f"{wanted.model}; it could charge with no quote",
-                hint="nothing was sent; use -m nano-banana-2.1 (free), or set it as Flow's image "
-                     "default")
-        if duration is not None and flow_model is None:  # check against the default model
-            check_options(kind, model_by_label(previous.model), None, None, duration)
         uploads: list[dict[str, str]] = []
         attached_ids: list[str] = []  # in attach order: frames are named "in order"
         quoted: dict[str, Any] | None = None  # built here, returned after the restore
@@ -218,7 +225,8 @@ async def flow_generate(
             turn = await page.submit_for_quote(instruction(
                 kind, prompt, count=wanted.count,
                 model_label=flow_model.label if flow_model else None, seconds=duration,
-                aspect=aspect), expect_generation=kind == "image",  # images: free models only
+                aspect=aspect, resolution=resolution, thinking=thinking),
+                expect_generation=kind == "image",
                 timeout_s=FREE_REPLY_TIMEOUT_S if kind == "image" else QUOTE_TIMEOUT_S,
                 attached=attached_ids, characters=[c.id for c in chosen])
             if turn.chat_ask is not None and turn.quote is None and kind == "image":
@@ -275,7 +283,8 @@ async def flow_generate(
                                                       "nothing was spent", waiting))
             if turn.quote is None:  # a free model: Flow generated without asking (live)
                 free = await _free_run(page, turn, kind, wanted.count, flow_model, aspect,
-                                       attached_ids, [c.id for c in chosen])
+                                       attached_ids, [c.id for c in chosen],
+                                       needs_link=upscale is None)
                 if any("aistudio said yes" in w for w in warnings):  # it did ask, for 0 credits
                     free[1][:] = [n for n in free[1] if not n.startswith("Flow generated without")]
                 waiting = await _reject_noting(page, expect=False)  # a later ask for the rest
@@ -306,6 +315,11 @@ async def flow_generate(
                     source = {"quote_source": "chat"}
                     warnings.append(CHAT_QUOTE_NOTE)
                 decision, wrong = decide(turn.quote, parse_plan(turn.text), expect, max_credits)
+                if kind == "image" and turn.chat_ask is not None:
+                    if problem := _chat_ask_problem(turn.chat_ask, wanted):
+                        wrong.append(problem)
+                        if decision is Decision.APPROVE:
+                            decision = Decision.REJECT_MISMATCH
                 if decision is Decision.QUOTE_ONLY:
                     # Declined in Flow too: a waiting request could later be approved there with
                     # other settings than the quoted ones. The note claims nothing about the
@@ -333,6 +347,11 @@ async def flow_generate(
                                                           f"--max-credits {turn.quote.credits} "
                                                           f"to accept", waiting))
                 else:
+                    if upscale is not None and turn.quote.credits == max_credits:
+                        waiting = await _reject_noting(page)
+                        raise OverBudgetError(
+                            f"Flow's {turn.quote.credits}-credit quote leaves no budget for "
+                            "--upscale", hint=_with_note("nothing was spent", waiting))
                     try:
                         answer = (page.say_yes_and_follow if turn.quote_source == "chat"
                                   else page.approve_and_follow)  # chat: no card, a typed yes
@@ -361,63 +380,65 @@ async def flow_generate(
             after, free_notes = await _credits_after(page, None)
         elif outcome is not None and (outcome.timed_out or outcome.failed):  # measured
             after, free_notes = await _credits_after(page, outcome.credits_left)
-    if quoted is not None:
-        return {**quoted, **({"warnings": warnings} if warnings else {})}
-    project_url = PROJECT_URL.format(id=project_id)
-    if free is not None:
-        media, notes = free
-        notes = free_notes + notes
-        spent, charge_notes = _free_charge(before, after)
-        warnings = notes + charge_notes + warnings
+        if quoted is not None:
+            return {**quoted, **({"warnings": warnings} if warnings else {})}
+        project_url = PROJECT_URL.format(id=project_id)
+        if free is not None:
+            media, notes = free
+            spent, charge_notes = _free_charge(before, after)
+            warnings = free_notes + notes + charge_notes + warnings
+            named = next((g.model for g in turn.generated if g.model), None)
+            model_id = label_to_id(named or wanted.model)
+        else:
+            media = outcome.media
+            spent = turn.quote.credits
+            if (before is not None and outcome.credits_left is not None
+                    and before - outcome.credits_left != spent):
+                warnings.append(f"credits fell by {before - outcome.credits_left} during this "
+                                f"run; the quote was {spent}")
+            if outcome.failed:
+                if not media:
+                    raise _failed(outcome.failed, before, after)
+                warnings.append(str(_failed(outcome.failed, before, after)))
+            if outcome.timed_out:
+                warnings += free_notes
+                if before is not None and after is not None:
+                    spent = before - after
+                    if spent == 0:
+                        warnings.append(f"Flow has not charged for it (credits unchanged at "
+                                        f"{after}): the job failed or is still queued and may "
+                                        f"charge {turn.quote.credits} when it finishes; check "
+                                        "the project in Flow before re-running")
+                return {"status": "timeout", "media_ids": [m.media_id for m in media],
+                        "project_url": project_url, "credits_spent": spent, "credits_left": after,
+                        **source, **({"warnings": warnings} if warnings else {})}
+            after = outcome.credits_left
+            model_id = flow_model.id if flow_model else label_to_id(wanted.model)
+            made = {MODEL_KEYS[m.model_key] for m in media if m.model_key in MODEL_KEYS}
+            warnings += [f"Flow made the {kind} with {got}, not {model_id}"
+                         for got in sorted(made) if got != model_id]
+            if duration is not None:
+                lengths = {m.seconds for m in media if m.seconds is not None}
+                warnings += [f"Flow made a {n}-second video, not the {duration} seconds asked for"
+                             for n in sorted(lengths) if n != duration]
+        if upscale is not None and max_credits is not None:
+            remaining = max_credits - max(0, spent or 0)
+            files, saved_notes, upscale_spent, after = await _save_upscaled(
+                page, project_id, media, upscale, remaining, out=out, overwrite=overwrite,
+                stamp=now(), stem=stem)
+            spent = spent + upscale_spent if spent is not None and upscale_spent is not None else None
+    if upscale is None:
         try:
             files, saved_notes = await _save_all(kind, media, out=out, overwrite=overwrite,
                                                  downloader=downloader, stamp=now(),
                                                  project_url=project_url, stem=stem)
-        except AIStudioError as exc:  # the run's notes must not be lost with the download
-            exc.hint = _with_note(exc.hint, "; ".join(warnings))
+        except AIStudioError as exc:
+            if free is not None:  # the run's notes must not be lost with the download
+                exc.hint = _with_note(exc.hint, "; ".join(warnings))
             raise
-        warnings += saved_notes
-        named = next((g.model for g in turn.generated if g.model), None)
-        model_id = label_to_id(named or wanted.model)  # the settings' model made it otherwise
-        return {"status": "done", "files": files, "credits_spent": spent, "credits_left": after,
-                "model": model_id, "project": project_id,
-                **({"warnings": warnings} if warnings else {})}
-    if (before is not None and outcome.credits_left is not None
-            and before - outcome.credits_left != turn.quote.credits):
-        warnings.append(f"credits fell by {before - outcome.credits_left} during this run; the "
-                        f"quote was {turn.quote.credits}")
-    if outcome.failed and not outcome.media:
-        raise _failed(outcome.failed, before, after)
-    if outcome.failed:
-        warnings.append(str(_failed(outcome.failed, before, after)))
-    if outcome.timed_out:
-        spent = turn.quote.credits  # unverified: assume the quote was charged
-        warnings += free_notes
-        if before is not None and after is not None:
-            spent = before - after
-            if spent == 0:  # live (2026-11-02): a "Failed" job (high demand) charged nothing
-                warnings.append(f"Flow has not charged for it (credits unchanged at {after}): "
-                                f"the job failed or is still queued and may charge "
-                                f"{turn.quote.credits} when it finishes; check the project in "
-                                f"Flow before re-running")
-        return {"status": "timeout", "media_ids": [m.media_id for m in outcome.media],
-                "project_url": project_url, "credits_spent": spent, "credits_left": after,
-                **source, **({"warnings": warnings} if warnings else {})}
-    expected_id = flow_model.id if flow_model else label_to_id(wanted.model)
-    made = {MODEL_KEYS[m.model_key] for m in outcome.media if m.model_key in MODEL_KEYS}
-    warnings += [f"Flow made the {kind} with {got}, not {expected_id}"
-                 for got in sorted(made) if got != expected_id]
-    if duration is not None:
-        lengths = {m.seconds for m in outcome.media if m.seconds is not None}
-        warnings += [f"Flow made a {n}-second video, not the {duration} seconds asked for"
-                     for n in sorted(lengths) if n != duration]
-    files, saved_notes = await _save_all(kind, outcome.media, out=out, overwrite=overwrite,
-                                         downloader=downloader, stamp=now(),
-                                         project_url=project_url, stem=stem)
     warnings += saved_notes
-    return {"status": "done", "files": files, "credits_spent": turn.quote.credits,
-            "credits_left": outcome.credits_left,
-            "model": expected_id, "project": project_id, **source,
+    return {"status": "done", "files": files, "credits_spent": spent, "credits_left": after,
+            "model": model_id, "project": project_id, **source,
             **({"warnings": warnings} if warnings else {})}
 
 
@@ -446,7 +467,9 @@ FREE_YES = "yes"  # the reply Flow's plain-text question waits for (live 2026-12
 
 
 def _chat_ask_problem(asked: Any, wanted: Defaults) -> str | None:
-    """Why a 0-credit question must not be answered yes: it plans something else."""
+    """Why a chat question for an image request must not be answered yes."""
+    if asked.kind != "image":
+        return f"it plans {asked.kind} generation for an image request"
     if asked.count != wanted.count:
         return f"it plans {asked.count} images, not {wanted.count}"
     if asked.model is not None and asked.model.removeprefix("🍌").strip() != wanted.model:
@@ -479,7 +502,8 @@ async def _say_yes_to_free(page: Any, turn: Any, wanted: Defaults) -> Any:
 
 
 async def _free_run(page: Any, turn: Any, kind: str, count: int, flow_model: Any,
-                    aspect: str | None, attached_ids: list[str], character_ids: list[str]
+                    aspect: str | None, attached_ids: list[str], character_ids: list[str], *,
+                    needs_link: bool = True,
                     ) -> tuple[list[Any], list[str]]:
     """What Flow made without asking: the media with links, and notes. Credits are read later,
     after the settings are restored (reading them leaves the project page)."""
@@ -510,6 +534,8 @@ async def _free_run(page: Any, turn: Any, kind: str, count: int, flow_model: Any
     if set(turn.characters) != set(character_ids):
         notes.append(f"Flow's request carried characters {sorted(turn.characters) or 'none'}, "
                      f"not {sorted(character_ids) or 'none'}")
+    if not needs_link:
+        return made, notes
     media = []
     for generated in made:
         try:
@@ -787,10 +813,12 @@ async def flow_media(profile: Profile, *, project: str | None = None, kind: str 
 
 async def flow_download(profile: Profile, media_id: str, *, project: str | None = None,
                         out: Path | None = None, overwrite: bool = False, visible: bool = False,
+                        upscale: str | None = None, max_credits: int | None = None,
                         browser: Callable[..., Any] = open_browser,
                         downloader: Callable[[str], Any] = download_signed,
                         now: Callable[[], datetime] = datetime.now,
                         page_factory: Callable[[Any], Any] = FlowPage) -> dict[str, Any]:
+    check_upscale("image", upscale, max_credits)
     project_id = _project_id(project) if project else None
     _check_output(out, 1, overwrite)
     async with browser(profile, window="visible" if visible else "minimized") as ui:
@@ -801,11 +829,23 @@ async def flow_download(profile: Profile, media_id: str, *, project: str | None 
         if listed is None:
             raise NotFoundError(f"no media {media_id} in this Flow project",
                                 hint='see "aistudio flow media"')
+        kind = _media_kind(listed)
+        if kind == "audio":
+            raise ValidationError(f"media {media_id} is a voice sample (audio); aistudio "
+                                  "downloads images and videos",
+                                  hint="play it on a character's page in Flow")
+        if upscale is not None and max_credits is not None:
+            check_upscale(kind, upscale, max_credits)
+            if listed.status is not None and listed.status != 3:
+                raise ValidationError(f"image {media_id} has no download yet (running or failed)",
+                                      hint="check it in Flow, then retry")
+            files, warnings, spent, left = await _save_upscaled(
+                page, project_id, [listed], upscale, max_credits, out=out, overwrite=overwrite,
+                stamp=now())
+            return {"status": "done", "files": files, "project": project_id,
+                    "credits_spent": spent, "credits_left": left,
+                    **({"warnings": warnings} if warnings else {})}
         found = await page.media_details(media_id) or listed  # the list has no links
-    kind = _media_kind(listed)
-    if kind == "audio":
-        raise ValidationError(f"media {media_id} is a voice sample (audio); aistudio downloads "
-                              "images and videos", hint="play it on a character's page in Flow")
     if not (found.video_url if kind == "video" else found.image_url):
         raise ValidationError(f"media {media_id} has no download yet (still running or failed)",
                               hint="check it in Flow, then retry")
@@ -1732,8 +1772,9 @@ async def _open(page: Any, profile: Profile, project_id: str | None) -> str:
 
 
 async def _save_all(kind: str, media: list[Any], *, out: Path | None, overwrite: bool,
-                    downloader: Callable[[str], Any], stamp: datetime,
-                    project_url: str, stem: str | None = None
+                    downloader: Callable[[str], Any] = download_signed, stamp: datetime,
+                    project_url: str, stem: str | None = None,
+                    load_media: Callable[[Any], Awaitable[bytes]] | None = None,
                     ) -> tuple[list[dict[str, Any]], list[str]]:
     ids = ", ".join(m.media_id for m in media)
     folder = out if out is not None and out.is_dir() else Path(".")
@@ -1741,10 +1782,13 @@ async def _save_all(kind: str, media: list[Any], *, out: Path | None, overwrite:
     warnings: list[str] = []
     try:
         for i, item in enumerate(media):
-            url = item.video_url if kind == "video" else item.image_url
-            if not url:
-                raise SchemaDriftError("as29s", (), f"a {kind} link")
-            data = await downloader(url)
+            if load_media is not None:
+                data = await load_media(item)
+            else:
+                url = item.video_url if kind == "video" else item.image_url
+                if not url:
+                    raise SchemaDriftError("as29s", (), f"a {kind} link")
+                data = await downloader(url)
             mime, ext = _type_of(kind, data)
             if stem is not None:
                 path = folder / f"{stem}-{i + 1}{ext}"
@@ -1773,6 +1817,36 @@ async def _save_all(kind: str, media: list[Any], *, out: Path | None, overwrite:
         exc.hint = f"{note} ({exc.hint})" if exc.hint else note
         raise
     return files, warnings
+
+
+async def _save_upscaled(page: Any, project_id: str, media: list[Any], upscale: str,
+                         budget: int, *, out: Path | None, overwrite: bool, stamp: datetime,
+                         stem: str | None = None,
+                         ) -> tuple[list[dict[str, Any]], list[str], int | None, int | None]:
+    """Upscale through Flow and save with the usual filename and MIME rules."""
+    before = left = await _credits_before(page)
+    spent: int | None = 0
+
+    async def load(item: Any) -> bytes:
+        nonlocal spent, left
+        if spent is None or spent >= budget:
+            raise BrowserError("stopped before the next upscale because the remaining credit "
+                               "budget is exhausted or could not be verified",
+                               hint="check your credits and download the remaining images in Flow")
+        data: bytes = await page.download_upscaled(project_id, item.media_id, upscale)
+        left = await _credits_before(page)
+        spent = before - left if before is not None and left is not None and left <= before else None
+        return data
+
+    files, warnings = await _save_all("image", media, out=out, overwrite=overwrite, stamp=stamp,
+                                      project_url=PROJECT_URL.format(id=project_id), stem=stem,
+                                      load_media=load)
+    if spent is None:
+        warnings.append("could not verify the charge for Flow's upscale")
+    elif spent > budget:
+        warnings.append(f"credits fell by {spent} during upscale, above the remaining budget "
+                        f"of {budget}. Flow did not quote the upscale price")
+    return files, warnings, spent, left
 
 
 def _type_of(kind: str, data: bytes) -> tuple[str, str]:
@@ -1858,6 +1932,9 @@ async def flow_image_batch(
     model: str | None = None,
     aspect: str | None = None,
     count: int | None = None,
+    resolution: str | None = None,
+    thinking: str | None = None,
+    upscale: str | None = None,
     max_credits: int | None = None,
     project: str | None = None,
     timeout_s: float = 600.0,
@@ -1884,6 +1961,7 @@ async def flow_image_batch(
         raise ValidationError(f"--start-at must be 1 to {len(prompts)}, not {start_at}")
     if max_credits is not None and max_credits < 0:
         raise ValidationError("--max-credits must be 0 or more")
+    check_upscale("image", upscale, max_credits)
     if not out.is_dir():
         raise ValidationError(f"a batch needs -o to be an existing folder: {out}",
                               hint="create the folder first; nothing was generated")
@@ -1894,7 +1972,8 @@ async def flow_image_batch(
                 f"a batch takes Flow media ids as ingredients, not {value!r}",
                 hint="upload the file once with a single `flow image ... --i-have-rights`, then "
                      "pass its media id (see `flow media`); nothing was generated")
-    check_options("image", find_model(model, "image") if model else None, aspect, count, None)
+    check_options("image", find_model(model, "image") if model else None, aspect, count, None,
+                  resolution=resolution, thinking=thinking)
     width = max(2, len(str(len(prompts))))
     stems = {i: f"{i:0{width}d}-{prompt_slug(prompts[i - 1])}"
              for i in range(start_at, len(prompts) + 1)}
@@ -1918,6 +1997,7 @@ async def flow_image_batch(
         try:
             result = await generate(
                 profile, "image", item["prompt"], model=model, aspect=aspect, count=count,
+                resolution=resolution, thinking=thinking, upscale=upscale,
                 max_credits=budget, project=project, out=out, overwrite=overwrite,
                 timeout_s=timeout_s, visible=visible, browser=lend,
                 ingredients=list(ingredients or []), characters=list(characters or []),
@@ -1931,7 +2011,7 @@ async def flow_image_batch(
         records[position] = _from_result(item["index"], item["prompt"], result)
         return result["status"] != "timeout"
 
-    async with browser(profile, window="visible" if visible else "minimized") as ui:
+    async def quote_then_generate(ui: Any) -> None:
         # Phase 1, no budget: a paid model only quotes, a free one generates at once
         for position in range(len(records)):
             if not await settle(ui, position, None):
@@ -1953,9 +2033,26 @@ async def flow_image_batch(
                                                       remaining)):
                     break
                 remaining -= records[position].get("credits_spent") or 0
+
+    async with browser(profile, window="visible" if visible else "minimized") as ui:
+        if upscale is not None and max_credits is not None:
+            remaining = max_credits
+            for position, record in enumerate(records):
+                if remaining <= 0:
+                    error = _error_dict(OverBudgetError(
+                        "the remaining batch budget is exhausted or could not be verified"))
+                    break
+                if not await settle(ui, position, remaining):
+                    break
+                charged = records[position].get("credits_spent")
+                remaining = remaining - max(0, charged) if charged is not None else 0
+        else:
+            await quote_then_generate(ui)
     stopped = error is not None or any(r["status"] == "timeout" for r in records)
     resume_at = next((r["index"] for r in records if r["status"] != "done"), None)
-    spent = sum(r.get("credits_spent") or 0 for r in records)
+    spent = (None if upscale is not None and any("credits_spent" in r and r["credits_spent"] is None
+                                                for r in records)
+             else sum(r.get("credits_spent") or 0 for r in records))
     quotes = [r["quote_credits"] for r in records if r["status"] == "quoted"]
     return {"status": "stopped" if stopped else "quoted" if quotes else "done",
             "total": len(prompts), "start_at": start_at, "results": records,
