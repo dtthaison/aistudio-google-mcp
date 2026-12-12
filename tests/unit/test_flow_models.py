@@ -23,7 +23,6 @@ def test_find_model_by_cli_id_and_kind():
     assert (LITE.label, LITE.durations) == ("Veo 3.1 - Lite", (4, 6, 8))
     assert find_model("NANO-BANANA-3", "image").label == "Nano Banana 3"
     assert find_model("nano-banana-2.1", "image").label == "Nano Banana 2.1"
-    assert find_model("nano-banana-2-lite", "image").label == "Nano Banana 2 Lite"
     with pytest.raises(ValidationError) as info:
         find_model("veo-3.1-lite", "image")
     assert "flow video" in info.value.hint
@@ -33,6 +32,15 @@ def test_retired_nano_banana_pro_points_to_nano_banana_3():
     with pytest.raises(ValidationError) as info:
         find_model("NANO-BANANA-PRO", "image")
     assert info.value.hint and "nano-banana-3" in info.value.hint
+
+
+def test_nano_banana_2_lite_is_refused_for_flow_image():
+    with pytest.raises(ValidationError) as info:
+        find_model("NANO-BANANA-2-LITE", "image")
+    assert info.value.message == (
+        "Flow lists Nano Banana 2 Lite as an image default but saves Nano Banana 2.1 instead"
+    )
+    assert info.value.hint == "use -m nano-banana-2.1 or -m nano-banana-3"
 
 
 @pytest.mark.parametrize("kind,model,aspect,count,duration", [
@@ -58,15 +66,12 @@ def test_check_options_accepts_valid_choices():
 
 def test_image_aspects_and_model_tuning_options():
     assert len(ASPECTS["image"]) == 14
-    nb2_lite = find_model("nano-banana-2-lite", "image")
     nb21 = find_model("nano-banana-2.1", "image")
     nb3 = find_model("nano-banana-3", "image")
     for aspect in ASPECTS["image"]:
         check_options("image", nb3, aspect, 1, None, resolution="2k", thinking="high")
     check_options("image", nb21, "1:1", 1, None, thinking="medium")
     for kwargs in ({"resolution": "1k"}, {"thinking": "low"}):
-        with pytest.raises(ValidationError):
-            check_options("image", nb2_lite, "1:1", 1, None, **kwargs)
         with pytest.raises(ValidationError):
             check_options("video", LITE, "16:9", 1, 8, **kwargs)
     with pytest.raises(ValidationError) as info:
@@ -77,18 +82,22 @@ def test_image_aspects_and_model_tuning_options():
             check_options("image", nb3, "1:1", 1, None, **bad)
 
 
-def test_check_upscale_needs_a_positive_budget_and_image_kind():
+def test_check_upscale_allows_free_2k_and_needs_budget_for_4k_and_8k():
     check_upscale("image", None, None)
+    check_upscale("image", "2k", None)
+    check_upscale("image", "2k", 0)
     check_upscale("image", "2k", 1)
     check_upscale("image", "4k", 10)
-    for budget in (None, 0):
-        with pytest.raises(ValidationError) as info:
-            check_upscale("image", "4k", budget)
-        assert "--max-credits" in info.value.message
+    check_upscale("image", "8k", 10)
+    for size in ("4k", "8k"):
+        for budget in (None, 0):
+            with pytest.raises(ValidationError) as info:
+                check_upscale("image", size, budget)
+            assert "--max-credits" in info.value.message
     with pytest.raises(ValidationError):
-        check_upscale("video", "2k", 10)
+        check_upscale("video", "2k", None)
     with pytest.raises(ValidationError):
-        check_upscale("image", "8k", 10)
+        check_upscale("image", "16k", 10)
 
 
 def test_instruction_is_explicit():

@@ -1574,6 +1574,9 @@ made-up bodies of the same shape (`prompt_wire` in `tests/conftest.py`).
   radiogroup lists **Nano Banana 2 Lite**, **Nano Banana 2.1** and **Nano Banana 3** (**Nano
   Banana Pro** is gone; `flow character create` still has its own separate "Select model family"
   picker).
+  - **Nano Banana 2 Lite does not stick as an image default:** choosing it on the Image defaults
+    page saves **Nano Banana 2.1** instead (the row then reads "Nano Banana 2.1"), so `flow image`
+    refuses `-m nano-banana-2-lite` (`flow character create` keeps it).
   - **Resolution** radios (`1k`, `2k`) appear only when **Nano Banana 3** is selected.
   - **Thinking level** radios (`Low`, `Medium`, `High`) appear for **Nano Banana 2.1** and
     **Nano Banana 3**; **Nano Banana 2 Lite** has none.
@@ -1585,12 +1588,33 @@ made-up bodies of the same shape (`prompt_wire` in `tests/conftest.py`).
   for Nano Banana 2 Lite, Nano Banana 2.1 and Nano Banana 3 alike. With "Confirm before
   generating" set to Always, the agent quotes the price in chat before generating, so the earlier
   CLI gate that refused image models other than Nano Banana 2.1 is no longer needed.
-- **Image page "Download media" menu and upscale.** On `/project/<pid>/edit/<media_id>`, the
-  **"Download media"** button opens three `menuitem` entries: **"1K Original size (1K)"**,
-  **"2K Upscaled"** and **"4K Upscaled"** (no 8K option on this account). Clicking an upscale
-  item triggers a browser download. Flow does not quote the upscale price beforehand and it has
-  not been measured, so `--upscale 2k|4k` on `flow image` and `flow download` requires
-  `--max-credits > 0` and checks credits around each download.
+- **Image page "Download media" menu and upscale (`SPrCad`).** On `/project/<pid>/edit/<media_id>`,
+  the **"Download media"** button opens `button[role=menuitem]` entries that depend on the image's
+  native size:
+  - **1K image** (Nano Banana 2.1, or Nano Banana 3 at `1k`): **"1K Original size (1K)"**,
+    **"2K Upscaled"** and **"4K Upscaled"** (for Nano Banana 3 images, 4K shows caption
+    **"Upgrade"** and is a disabled `button[role=menuitem][disabled]` on this account's plan;
+    enabled for a Nano Banana 2.1 image).
+  - **2K image** (Nano Banana 3 default): **"2K Original size (2K)"**, **"4K Upscaled"**
+    (disabled, "Upgrade") and **"8K Upscaled"** (disabled, "Upgrade").
+  - **No browser download event.** Clicking **"2K Upscaled"** sends one `batchexecute` RPC
+    `rpcids=SPrCad` (`FLOW_RPC` marker). The decoded inner payload is a 2-element list
+    `[<record list: media id, prompt, ...>, "<base64 PNG>"]` — the last element is the
+    base64-encoded upscaled PNG (9.4 MB string for 2986x1280) — followed ~4 s later by a toast
+    "Upscaling complete, your image has been downloaded!".
+  - **Cost:** **2K upscale = 0 credits** (1050 before, 1050 after two upscales), so `--upscale 2k`
+    needs no `--max-credits`. 4K and 8K remain unmeasured and still require `--max-credits > 0`.
+- **Live measurements (2026-12-12):**
+
+  | capability | result | credits |
+  |---|---|---|
+  | NB3 image, defaults (2k, Medium), 16:9 | 2720x1530 PNG | 0 |
+  | NB3 1k, High thinking, 21:9, x2 | 1493x640 each | 0 |
+  | NB3 1:1 "transparent background" prompt | RGBA 2048x2048, 60% transparent pixels | 0 |
+  | NB 2.1, Low thinking, 1:8 | 352x2928 | 0 |
+  | Upscale 1K -> 2K (Download media > 2K Upscaled) | 2986x1280 from 1493x640, via SPrCad reply | 0 |
+  | Upscale to 4K/8K of an NB3 image | menu says Upgrade (disabled on this account's plan) | - |
+  | NB 2 Lite as image default | Flow saves 2.1 instead | - |
 - **Named object segments in the image editor.** The image editor detects named segments on the
   image (`button.segment-box` elements whose `aria-label` is the detected object's name);
   clicking a segment offers **Edit**, **Extract**, **Color** and **Remove**.

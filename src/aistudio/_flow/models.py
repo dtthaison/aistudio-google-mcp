@@ -16,8 +16,9 @@ ASPECTS = {
 COUNTS = (1, 2, 3, 4)
 RESOLUTIONS = ("1k", "2k")
 THINKING_LEVELS = ("low", "medium", "high")
-UPSCALE_SIZES = ("2k", "4k")
+UPSCALE_SIZES = ("2k", "4k", "8k")
 RETIRED_IMAGE_MODEL = "nano-banana-pro"
+UNSAVED_IMAGE_MODEL = "nano-banana-2-lite"
 
 
 @dataclass(frozen=True)
@@ -36,7 +37,6 @@ MODELS = (
     FlowModel("veo-3.1-lite", "Veo 3.1 - Lite", "video", (4, 6, 8)),
     FlowModel("veo-3.1-fast", "Veo 3.1 - Fast", "video", (4, 6, 8)),
     FlowModel("veo-3.1-quality", "Veo 3.1 - Quality", "video", (8,)),
-    FlowModel("nano-banana-2-lite", "Nano Banana 2 Lite", "image"),
     FlowModel("nano-banana-2.1", "Nano Banana 2.1", "image", thinking_levels=THINKING_LEVELS),
     FlowModel("nano-banana-3", "Nano Banana 3", "image", resolutions=RESOLUTIONS,
               thinking_levels=THINKING_LEVELS),
@@ -68,6 +68,11 @@ def find_model(model_id: str, kind: str) -> FlowModel:
     if kind == "image" and wanted == RETIRED_IMAGE_MODEL:
         raise ValidationError("Flow retired Nano Banana Pro for image generation in Dec 2026",
                               hint="use -m nano-banana-3")
+    if kind == "image" and wanted == UNSAVED_IMAGE_MODEL:
+        raise ValidationError(
+            "Flow lists Nano Banana 2 Lite as an image default but saves Nano Banana 2.1 instead",
+            hint="use -m nano-banana-2.1 or -m nano-banana-3",
+        )
     for model in MODELS:
         if model.id == wanted:
             if model.kind != kind:
@@ -117,9 +122,9 @@ def check_upscale(kind: str, upscale: str | None, max_credits: int | None) -> No
         raise ValidationError("--upscale is only available for Flow images")
     if upscale not in UPSCALE_SIZES:
         raise ValidationError(f"--upscale must be one of {', '.join(UPSCALE_SIZES)}")
-    if max_credits is None or max_credits <= 0:
-        raise ValidationError("--upscale requires --max-credits greater than 0",
-                              hint="Flow's upscale price is unmeasured")
+    if upscale != "2k" and (max_credits is None or max_credits <= 0):
+        raise ValidationError(f"--upscale {upscale} requires --max-credits greater than 0",
+                              hint=f"2k is free; Flow's {upscale} upscale price is unmeasured")
 
 
 def instruction(kind: str, prompt: str, *, count: int, model_label: str | None,

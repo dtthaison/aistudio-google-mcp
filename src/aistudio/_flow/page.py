@@ -135,7 +135,9 @@ ASPECT_ITEM_ROLE = "menuitemradio"
 IMAGE_RESOLUTION_RADIOS = {value: re.compile(rf"^{value}$", re.I) for value in RESOLUTIONS}
 IMAGE_THINKING_RADIOS = {value: re.compile(rf"^{value}$", re.I) for value in THINKING_LEVELS}
 DOWNLOAD_MEDIA = "Download media"
-UPSCALE_ITEMS = {"2k": "2K Upscaled", "4k": "4K Upscaled"}
+DOWNLOAD_MENU_POLLS = 6  # x 500 ms for the Download media menu items to render
+UPSCALE_ITEMS = {"2k": "2K Upscaled", "4k": "4K Upscaled", "8k": "8K Upscaled"}
+UPSCALE_METHOD = "SPrCad"
 UPSCALE_TIMEOUT_S = 180.0
 INGREDIENTS = "Add ingredients to the prompt box"
 UPLOAD_MEDIA = "Upload media"
@@ -1047,13 +1049,46 @@ class FlowPage:
         return next((r for r in records if r.media_id == media_id), None)
 
     async def download_upscaled(self, project_id: str, media_id: str, upscale: str) -> bytes:
-        """Select the upscale download on the image page and capture the browser's file."""
+        """Select the upscale item in "Download media" and decode Flow's ``SPrCad`` reply."""
         await self._ui.goto(f"{PROJECT_URL.format(id=project_id)}/edit/{media_id}")
         if not self._ui.current_url().split("?", 1)[0].endswith(f"/edit/{media_id}"):
             raise BrowserError("Flow opened a different image; nothing was upscaled")
         await self._ui.click("button", DOWNLOAD_MEDIA, exact=True)
-        return await self._ui.download_by_click("menuitem", UPSCALE_ITEMS[upscale],
-                                                timeout_s=UPSCALE_TIMEOUT_S)
+        items: list[str] = []
+        for _ in range(DOWNLOAD_MENU_POLLS):
+            items = await self._ui.labels("menuitem", re.compile("."))
+            if items:
+                break
+            await self._ui.pause(500)
+        wanted = UPSCALE_ITEMS[upscale]
+        matched = [item for item in items if wanted in item]
+        if not matched:
+            original = f"{upscale.upper()} Original size".lower()
+            if any(original in item.lower() for item in items):
+                raise ValidationError(
+                    f"this image is already {upscale}; download it without --upscale"
+                )
+            if items:
+                raise ValidationError(
+                    f"Flow's Download media menu does not offer {wanted!r} for this image"
+                )
+            raise BrowserError("Flow's Download media menu did not open; nothing was upscaled",
+                               hint="re-run; if it persists, the Flow UI changed")
+        if (any("upgrade" in item.lower() for item in matched)
+                or await self._ui.disabled("menuitem", wanted)):
+            raise ValidationError(
+                f"Flow offers {upscale} upscale for this image only on a higher Google plan "
+                "(the menu says Upgrade)"
+            )
+        async with self._ui.responses(marker=FLOW_RPC) as log:
+            await self._ui.click("menuitem", wanted)
+            reply = await log.next(UPSCALE_METHOD, timeout_s=UPSCALE_TIMEOUT_S)
+        data = _upscaled_bytes(decode_batch(reply.text).get(UPSCALE_METHOD)
+                               if reply is not None and reply.status < 400 else None)
+        if not data:
+            raise BrowserError(f"Flow's {UPSCALE_METHOD} reply carried no upscaled image",
+                               hint="check the image and your credits in Flow before retrying")
+        return data
 
     async def upload(self, path: Path, known_ids: set[str] | frozenset[str] = frozenset()) -> str:
         """Upload a local file (the caller has the person's --i-have-rights)."""
@@ -1767,6 +1802,16 @@ class FlowPage:
     async def _close_tune(self) -> None:
         await self._ui.goto(self._ui.current_url())  # Escape does not close it; a reload does
         await self._ui.wait_for(PROMPT_EDITOR, timeout_s=30.0)
+
+
+def _upscaled_bytes(payload: Any) -> bytes | None:
+    """``SPrCad`` reply: ``[<record>, "<base64 PNG>"]`` (the last element is the image)."""
+    if not isinstance(payload, list) or len(payload) < 2 or not isinstance(payload[-1], str):
+        return None
+    try:
+        return base64.b64decode(payload[-1], validate=True) or None
+    except ValueError:
+        return None
 
 
 def _unnamed_failure(media_id: str) -> FlowMedia:

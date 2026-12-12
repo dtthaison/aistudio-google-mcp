@@ -260,6 +260,26 @@ async def test_enabled_reads_aria_disabled_in_page_order():
     assert page.asked[-1] == ("radio", "Approve", True)
 
 
+async def test_disabled_reads_native_and_aria_disabled():
+    class Item(El):
+        def __init__(self, *, disabled=False, aria=False):
+            super().__init__()
+            self._disabled, self._aria = disabled, aria
+
+        async def get_attribute(self, name):
+            return "true" if name == "aria-disabled" and self._aria else None
+
+        async def is_disabled(self):
+            return self._disabled
+
+    assert await PlaywrightUi(Page({"menuitem": [Item(disabled=True)]})).disabled(
+        "menuitem", "4K Upscaled") is True
+    assert await PlaywrightUi(Page({"menuitem": [Item(aria=True)]})).disabled(
+        "menuitem", "4K Upscaled") is True
+    assert await PlaywrightUi(Page({"menuitem": [Item()]})).disabled(
+        "menuitem", "2K Upscaled") is False
+
+
 
 async def test_set_files_reaches_the_input():
     class Input:

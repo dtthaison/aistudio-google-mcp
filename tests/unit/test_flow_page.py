@@ -746,19 +746,71 @@ async def test_read_defaults_reads_image_resolution_and_thinking(fake_ui):
     assert ("activate", "button", r"^Image defaults\b", 0) in ui.ops
 
 
-async def test_download_upscaled_opens_download_media_then_picks_size(fake_ui):
+async def test_download_upscaled_decodes_sprcad_reply(fake_ui):
+    import base64
+
+    from aistudio._flow.page import UPSCALE_TIMEOUT_S
     from aistudio.exceptions import BrowserError
 
     edit_url = f"https://flow.google.com/project/{PID}/edit/m1"
-    ui = fake_ui(url=edit_url, downloads={("menuitem", "4K Upscaled"): [b"\x89PNG4k"]})
-    data = await FlowPage(ui).download_upscaled(PID, "m1", "4k")
-    assert data == b"\x89PNG4k"
+    encoded = base64.b64encode(b"\x89PNG2k").decode()
+    menu = {("menuitem", "."): [["1K Original size (1K)", "2K Upscaled", "4K Upscaled"]]}
+    ui = fake_ui({"SPrCad": [poll("SPrCad", [["m1", "a lighthouse"], encoded])]},
+                 labels=menu, url=edit_url)
+    data = await FlowPage(ui).download_upscaled(PID, "m1", "2k")
+    assert data == b"\x89PNG2k"
     assert ui.ops == [
         ("goto", edit_url),
         ("click", "button", "Download media", 0),
-        ("download_by_click", "menuitem", "4K Upscaled"),
+        ("click", "menuitem", "2K Upscaled", 0),
     ]
+    assert ui.waits == [("SPrCad", UPSCALE_TIMEOUT_S)]
+    empty = fake_ui({"SPrCad": [poll("SPrCad", [["m1"], ""])]}, labels=menu, url=edit_url)
+    with pytest.raises(BrowserError) as info:
+        await FlowPage(empty).download_upscaled(PID, "m1", "2k")
+    assert "no upscaled image" in info.value.message
     wrong = fake_ui(url=f"https://flow.google.com/project/{PID}")
     with pytest.raises(BrowserError):
-        await FlowPage(wrong).download_upscaled(PID, "m1", "4k")
+        await FlowPage(wrong).download_upscaled(PID, "m1", "2k")
     assert wrong.ops == [("goto", edit_url)]
+
+
+async def test_download_upscaled_refuses_when_image_is_already_that_size(fake_ui):
+    from aistudio.exceptions import ValidationError
+
+    edit_url = f"https://flow.google.com/project/{PID}/edit/m1"
+    menu = {("menuitem", "."): [["2K Original size (2K)", "4K Upscaled Upgrade",
+                                 "8K Upscaled Upgrade"]]}
+    ui = fake_ui(labels=menu, url=edit_url)
+    with pytest.raises(ValidationError) as info:
+        await FlowPage(ui).download_upscaled(PID, "m1", "2k")
+    assert info.value.message == "this image is already 2k; download it without --upscale"
+    assert not any(op[:2] == ("click", "menuitem") for op in ui.ops)
+    assert ui.waits == []
+
+
+async def test_download_upscaled_refuses_upgrade_gated_item(fake_ui):
+    from aistudio.exceptions import ValidationError
+
+    edit_url = f"https://flow.google.com/project/{PID}/edit/m1"
+    by_disabled = fake_ui(
+        labels={("menuitem", "."): [["1K Original size (1K)", "2K Upscaled", "4K Upscaled"]]},
+        disabled={("menuitem", "4K Upscaled"): [True]},
+        url=edit_url,
+    )
+    with pytest.raises(ValidationError) as info:
+        await FlowPage(by_disabled).download_upscaled(PID, "m1", "4k")
+    assert info.value.message == (
+        "Flow offers 4k upscale for this image only on a higher Google plan "
+        "(the menu says Upgrade)"
+    )
+    assert by_disabled.waits == []
+    by_caption = fake_ui(
+        labels={("menuitem", "."): [["2K Original size (2K)", "4K Upscaled Upgrade",
+                                     "8K Upscaled Upgrade"]]},
+        url=edit_url,
+    )
+    with pytest.raises(ValidationError) as info:
+        await FlowPage(by_caption).download_upscaled(PID, "m1", "8k")
+    assert "8k upscale" in info.value.message and "Upgrade" in info.value.message
+    assert by_caption.waits == []

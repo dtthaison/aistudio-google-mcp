@@ -274,8 +274,9 @@ def _command(kind: str) -> click.Command:
                  "cost 0 credits as of 2026-12-12). The first error stops the batch.")(command)
         command = click.option(
             "--upscale", type=click.Choice(list(UPSCALE_SIZES)),
-            help="Download each image upscaled; Flow's upscale price is unmeasured, so this "
-                 "needs --max-credits.")(command)
+            help="Download each image upscaled: 2k is free (measured 2026-12-12); 4k and 8k "
+                 "need --max-credits and, for Nano Banana 3 images, a higher Google plan."
+        )(command)
         command = click.option(
             "--thinking", type=click.Choice(list(THINKING_LEVELS)),
             help="Thinking level (Nano Banana 2.1 and 3).")(command)
@@ -527,10 +528,10 @@ def media_cmd(state: CliState, project: str | None, kind: str | None, visible: b
 @click.argument("media_id")
 @click.option("--project", help="Flow project id or link (default: the 'aistudio' project).")
 @click.option("--upscale", type=click.Choice(list(UPSCALE_SIZES)),
-              help="Download an image upscaled; Flow's upscale price is unmeasured, so this "
-                   "needs --max-credits.")
+              help="Download an image upscaled: 2k is free (measured 2026-12-12); 4k and 8k "
+                   "need --max-credits and, for Nano Banana 3 images, a higher Google plan.")
 @click.option("--max-credits", type=click.IntRange(0),
-              help="Spend at most this many credits on --upscale.")
+              help="Spend at most this many credits on --upscale 4k or 8k.")
 @click.option("-o", "--out", type=click.Path(path_type=Path), help="Output file.")
 @click.option("--force", is_flag=True, help="Overwrite the output file if it exists.")
 @click.option("--visible", is_flag=True, help="Show the browser window.")
@@ -540,7 +541,7 @@ def media_cmd(state: CliState, project: str | None, kind: str | None, visible: b
 def download_cmd(state: CliState, media_id: str, project: str | None, upscale: str | None,
                  max_credits: int | None, out: Path | None, force: bool, visible: bool,
                  json_output: bool) -> None:
-    """Download one Flow media by id (free; --upscale needs --max-credits)."""
+    """Download one Flow media by id (free; --upscale 4k/8k needs --max-credits)."""
     state.require_browser()
     _finish(asyncio.run(flow_download(state.profile(), media_id, project=project, out=out,
                                       overwrite=force, visible=visible, upscale=upscale,

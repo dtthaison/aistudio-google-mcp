@@ -100,18 +100,30 @@ def test_a_batch_without_max_credits_never_gets_a_budget(logged_in_profile, monk
     assert seen == [None]
 
 
-def test_upscale_without_max_credits_is_refused(logged_in_profile, tmp_path):
+def test_upscale_without_max_credits_is_refused(logged_in_profile, monkeypatch, tmp_path):
     logged_in_profile()
     prompts = tmp_path / "p.jsonl"
     prompts.write_text('"an apple"\n')
     out = tmp_path / "out"
     out.mkdir()
-    for argv in (
-        ["flow", "image", "an apple", "--upscale", "2k", "--json"],
-        ["flow", "image", "--prompts-file", str(prompts), "-o", str(out), "--upscale", "2k",
-         "--json"],
-        ["flow", "download", "m1", "--upscale", "4k", "--json"],
-    ):
-        res = CliRunner().invoke(cli, argv)
-        assert res.exit_code == 1, res.output
-        assert json.loads(res.stdout)["code"] == "VALIDATION_ERROR"
+    for size in ("4k", "8k"):
+        for argv in (
+            ["flow", "image", "an apple", "--upscale", size, "--json"],
+            ["flow", "image", "--prompts-file", str(prompts), "-o", str(out), "--upscale", size,
+             "--json"],
+            ["flow", "download", "m1", "--upscale", size, "--json"],
+        ):
+            res = CliRunner().invoke(cli, argv)
+            assert res.exit_code == 1, res.output
+            assert json.loads(res.stdout)["code"] == "VALIDATION_ERROR"
+    seen = []
+
+    async def download(_profile, media_id, **kwargs):
+        seen.append((media_id, kwargs["upscale"], kwargs["max_credits"]))
+        return {"status": "done", "files": [], "project": "p1", "credits_spent": 0,
+                "credits_left": 1050}
+
+    monkeypatch.setattr("aistudio.cli.flow_cmd.flow_download", download)
+    res = CliRunner().invoke(cli, ["flow", "download", "m1", "--upscale", "2k", "--json"])
+    assert res.exit_code == 0, res.output
+    assert seen == [("m1", "2k", None)]

@@ -347,7 +347,7 @@ async def flow_generate(
                                                           f"--max-credits {turn.quote.credits} "
                                                           f"to accept", waiting))
                 else:
-                    if upscale is not None and turn.quote.credits == max_credits:
+                    if upscale not in (None, "2k") and turn.quote.credits == max_credits:
                         waiting = await _reject_noting(page)
                         raise OverBudgetError(
                             f"Flow's {turn.quote.credits}-credit quote leaves no budget for "
@@ -421,8 +421,9 @@ async def flow_generate(
                 lengths = {m.seconds for m in media if m.seconds is not None}
                 warnings += [f"Flow made a {n}-second video, not the {duration} seconds asked for"
                              for n in sorted(lengths) if n != duration]
-        if upscale is not None and max_credits is not None:
-            remaining = max_credits - max(0, spent or 0)
+        if upscale is not None:
+            remaining = (max_credits - max(0, spent or 0)
+                         if max_credits is not None else None)
             files, saved_notes, upscale_spent, after = await _save_upscaled(
                 page, project_id, media, upscale, remaining, out=out, overwrite=overwrite,
                 stamp=now(), stem=stem)
@@ -835,7 +836,7 @@ async def flow_download(profile: Profile, media_id: str, *, project: str | None 
             raise ValidationError(f"media {media_id} is a voice sample (audio); aistudio "
                                   "downloads images and videos",
                                   hint="play it on a character's page in Flow")
-        if upscale is not None and max_credits is not None:
+        if upscale is not None:
             check_upscale(kind, upscale, max_credits)
             if listed.status is not None and listed.status != 3:
                 raise ValidationError(f"image {media_id} has no download yet (running or failed)",
@@ -1821,8 +1822,8 @@ async def _save_all(kind: str, media: list[Any], *, out: Path | None, overwrite:
 
 
 async def _save_upscaled(page: Any, project_id: str, media: list[Any], upscale: str,
-                         budget: int, *, out: Path | None, overwrite: bool, stamp: datetime,
-                         stem: str | None = None,
+                         budget: int | None, *, out: Path | None, overwrite: bool,
+                         stamp: datetime, stem: str | None = None,
                          ) -> tuple[list[dict[str, Any]], list[str], int | None, int | None]:
     """Upscale through Flow and save with the usual filename and MIME rules."""
     before = left = await _credits_before(page)
@@ -1830,10 +1831,12 @@ async def _save_upscaled(page: Any, project_id: str, media: list[Any], upscale: 
 
     async def load(item: Any) -> bytes:
         nonlocal spent, left
-        if spent is None or spent >= budget:
-            raise BrowserError("stopped before the next upscale because the remaining credit "
-                               "budget is exhausted or could not be verified",
-                               hint="check your credits and download the remaining images in Flow")
+        if spent is None or (spent > 0 if not budget else spent >= budget):
+            raise BrowserError(
+                "stopped before the next upscale because the remaining credit "
+                "budget is exhausted or could not be verified",
+                hint="check your credits and download the remaining images in Flow",
+            )
         data: bytes = await page.download_upscaled(project_id, item.media_id, upscale)
         left = await _credits_before(page)
         spent = (before - left
@@ -1845,9 +1848,12 @@ async def _save_upscaled(page: Any, project_id: str, media: list[Any], upscale: 
                                       load_media=load)
     if spent is None:
         warnings.append("could not verify the charge for Flow's upscale")
-    elif spent > budget:
+    elif budget is not None and spent > budget:
         warnings.append(f"credits fell by {spent} during upscale, above the remaining budget "
                         f"of {budget}. Flow did not quote the upscale price")
+    elif spent > 0 and (budget is None or upscale == "2k"):
+        warnings.append(f"credits fell by {spent} during {upscale} upscale "
+                        "(measured at 0 credits)")
     return files, warnings, spent, left
 
 
@@ -2037,7 +2043,7 @@ async def flow_image_batch(
                 remaining -= records[position].get("credits_spent") or 0
 
     async with browser(profile, window="visible" if visible else "minimized") as ui:
-        if upscale is not None and max_credits is not None:
+        if upscale not in (None, "2k") and max_credits is not None:
             remaining = max_credits
             for position in range(len(records)):
                 if remaining <= 0:
