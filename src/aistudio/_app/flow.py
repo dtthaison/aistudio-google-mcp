@@ -426,7 +426,8 @@ async def flow_generate(
             files, saved_notes, upscale_spent, after = await _save_upscaled(
                 page, project_id, media, upscale, remaining, out=out, overwrite=overwrite,
                 stamp=now(), stem=stem)
-            spent = spent + upscale_spent if spent is not None and upscale_spent is not None else None
+            spent = (spent + upscale_spent
+                     if spent is not None and upscale_spent is not None else None)
     if upscale is None:
         try:
             files, saved_notes = await _save_all(kind, media, out=out, overwrite=overwrite,
@@ -1835,7 +1836,8 @@ async def _save_upscaled(page: Any, project_id: str, media: list[Any], upscale: 
                                hint="check your credits and download the remaining images in Flow")
         data: bytes = await page.download_upscaled(project_id, item.media_id, upscale)
         left = await _credits_before(page)
-        spent = before - left if before is not None and left is not None and left <= before else None
+        spent = (before - left
+                 if before is not None and left is not None and left <= before else None)
         return data
 
     files, warnings = await _save_all("image", media, out=out, overwrite=overwrite, stamp=stamp,
@@ -2037,7 +2039,7 @@ async def flow_image_batch(
     async with browser(profile, window="visible" if visible else "minimized") as ui:
         if upscale is not None and max_credits is not None:
             remaining = max_credits
-            for position, record in enumerate(records):
+            for position in range(len(records)):
                 if remaining <= 0:
                     error = _error_dict(OverBudgetError(
                         "the remaining batch budget is exhausted or could not be verified"))

@@ -1567,3 +1567,33 @@ made-up bodies of the same shape (`prompt_wire` in `tests/conftest.py`).
   confirmation", read Always as Never, and refused every image with "Flow's agent is set to
   generate without asking first". It now matches both names, never the chat cards' "Always
   approve in project". The setting is per project.
+
+## Nano Banana 3 (live 2026-12-12)
+
+- **Image defaults models and tuning controls.** On the "Image defaults" page, the Model
+  radiogroup lists **Nano Banana 2 Lite**, **Nano Banana 2.1** and **Nano Banana 3** (**Nano
+  Banana Pro** is gone; `flow character create` still has its own separate "Select model family"
+  picker).
+  - **Resolution** radios (`1k`, `2k`) appear only when **Nano Banana 3** is selected.
+  - **Thinking level** radios (`Low`, `Medium`, `High`) appear for **Nano Banana 2.1** and
+    **Nano Banana 3**; **Nano Banana 2 Lite** has none.
+  - **Aspect ratio** menu button (`Aspect ratio: 16:9`) opens 14 `menuitemradio` items:
+    "8:1 Wide banner", "4:1 Panoramic", "21:9 Cinematic", "16:9 Widescreen", "3:2 Photo",
+    "4:3 TV", "5:4 Print", "1:8 Skyscraper", "1:4 Tall banner", "9:16 Stories", "2:3 Poster",
+    "3:4 Portrait", "4:5 Social", "1:1 Profile".
+- **Prices (0 credits across all three image models).** The image edit box quotes **0 credits**
+  for Nano Banana 2 Lite, Nano Banana 2.1 and Nano Banana 3 alike. With "Confirm before
+  generating" set to Always, the agent quotes the price in chat before generating, so the earlier
+  CLI gate that refused image models other than Nano Banana 2.1 is no longer needed.
+- **Image page "Download media" menu and upscale.** On `/project/<pid>/edit/<media_id>`, the
+  **"Download media"** button opens three `menuitem` entries: **"1K Original size (1K)"**,
+  **"2K Upscaled"** and **"4K Upscaled"** (no 8K option on this account). Clicking an upscale
+  item triggers a browser download. Flow does not quote the upscale price beforehand and it has
+  not been measured, so `--upscale 2k|4k` on `flow image` and `flow download` requires
+  `--max-credits > 0` and checks credits around each download.
+- **Named object segments in the image editor.** The image editor detects named segments on the
+  image (`button.segment-box` elements whose `aria-label` is the detected object's name);
+  clicking a segment offers **Edit**, **Extract**, **Color** and **Remove**.
+- **New Google template Flow Tools (8 added).** `flow tool list --kind template` now includes 8
+  new Google templates: **SVG Editor**, **Image Extract**, **Parallax Poster**, **Blueprint
+  Editor**, **Image Brush**, **Collage**, **Sticker Maker** and **Form Fill**.

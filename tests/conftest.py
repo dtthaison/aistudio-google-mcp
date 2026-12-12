@@ -109,7 +109,7 @@ class FakeUi:
 
     def __init__(self, responses=None, labels=None, visible=None, record_pauses=False,
                  texts=None, checks=None, inner=None, url="https://flow.google.com/",
-                 missing=(), enabled=None, texts_shown=None):
+                 missing=(), enabled=None, texts_shown=None, downloads=None):
         self.ops = []
         self.waits = []  # (method, timeout_s) of every ResponseLog.next
         self._record_pauses = record_pauses
@@ -123,6 +123,7 @@ class FakeUi:
         self._visible = {k: list(v) for k, v in (visible or {}).items()}
         self._enabled = {k: list(v) for k, v in (enabled or {}).items()}
         self._shown = {k: list(v) for k, v in (texts_shown or {}).items()}
+        self._downloads = {k: list(v) for k, v in (downloads or {}).items()}
 
     async def goto(self, url):
         self.ops.append(("goto", url))
@@ -153,6 +154,14 @@ class FakeUi:
 
     async def click(self, role, name, *, exact=False, nth=0):
         self.ops.append(("click", role, self._key(name), nth))
+
+    async def download_by_click(self, role, name, *, timeout_s):
+        key = (role, self._key(name))
+        self.ops.append(("download_by_click", *key))
+        data = self._answer(self._downloads, key, None)
+        if data is None:
+            raise BrowserError(f"no download scripted for {key!r}")
+        return data
 
     async def fill(self, role, name, text):
         self.ops.append(("fill", role, self._key(name), text))

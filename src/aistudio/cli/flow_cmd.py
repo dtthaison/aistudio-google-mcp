@@ -47,7 +47,7 @@ from aistudio._app.flow_tools import (
     flow_tool_use,
     flow_tools,
 )
-from aistudio._flow.models import ASPECTS, MODELS
+from aistudio._flow.models import ASPECTS, MODELS, RESOLUTIONS, THINKING_LEVELS, UPSCALE_SIZES
 from aistudio._flow.music import MAX_LENGTH_S, SONG_PRICE
 from aistudio._flow.music import MODELS as MUSIC_MODELS
 from aistudio.cli.error_handler import handle_errors
@@ -136,8 +136,9 @@ def _batch(state: CliState, prompts_file: Path, start_at: int | None, prompt: st
     result = asyncio.run(flow_image_batch(
         state.profile(), prompts, out=out, overwrite=options["force"], start_at=start_at or 1,
         model=options["model"], aspect=options["aspect"], count=options["count"],
-        max_credits=options["max_credits"], project=options["project"],
-        timeout_s=float(timeout), visible=options["visible"],
+        resolution=options["resolution"], thinking=options["thinking"],
+        upscale=options["upscale"], max_credits=options["max_credits"],
+        project=options["project"], timeout_s=float(timeout), visible=options["visible"],
         ingredients=list(options["ingredient"]), characters=list(options["characters"]),
         on_start=None if json_output else notice))
     emit(result, json_output=json_output, render=_render_batch)
@@ -202,8 +203,9 @@ def _command(kind: str) -> click.Command:
     @click.option("--count", type=click.IntRange(1, 4), help="Outputs (default: your Flow "
                                                              "default).")
     @click.option("--max-credits", type=click.IntRange(0), help="Spend at most this many "
-                  "credits; without it a paid model only shows Flow's quote (the free Nano "
-                  "Banana 2.1 generates at once, 0 credits).")
+                  "credits; without it a priced request only shows Flow's quote (0-credit image "
+                  "asks are answered yes; Nano Banana 3 and 2.1 cost 0 credits as of "
+                  "2026-12-12).")
     @click.option("--project", help="Flow project id or link (default: an 'aistudio' project).")
     @click.option("-o", "--out", type=click.Path(path_type=Path),
                   help="Output file, or a folder for several outputs.")
@@ -256,7 +258,7 @@ def _command(kind: str) -> click.Command:
                                help="Start frame: an image file or a Flow media id.")(command)
         command = click.option("--duration", type=int, help="Seconds (per the model: Veo "
                                "3.1 Lite/Fast 4/6/8, Quality 8, Omni 4/6/8/10).")(command)
-    if kind == "image":  # a batch of prompts is for images only
+    if kind == "image":  # image tuning, upscale and batches are for images only
         command = click.option(
             "--start-at", type=click.IntRange(1),
             help="With --prompts-file: begin at this prompt number (1 is the first), to resume "
@@ -267,12 +269,24 @@ def _command(kind: str) -> click.Command:
                  '{"prompt": "..."}, per line; a prompt\'s own line breaks are written \\n), one '
                  "after another in one browser session. Needs -o FOLDER; files are "
                  "<number>-<words of the prompt>-<n>. The other options apply to every prompt; "
-                 "--max-credits is the budget for the whole batch. The free Nano Banana 2.1 "
-                 "makes every image at once. The first error stops the batch.")(command)
-    help_text = (f"Generate {kind}s with Google Flow. Without --max-credits a paid model only "
-                 "shows Flow's quote and spends nothing"
-                 + ("; the free Nano Banana 2.1 generates at once (0 credits)." if kind == "image"
-                    else "."))
+                 "--max-credits is the budget for the whole batch. Flow quotes the price in its "
+                 "chat before generating; 0-credit asks are answered yes (Nano Banana 3 and 2.1 "
+                 "cost 0 credits as of 2026-12-12). The first error stops the batch.")(command)
+        command = click.option(
+            "--upscale", type=click.Choice(list(UPSCALE_SIZES)),
+            help="Download each image upscaled; Flow's upscale price is unmeasured, so this "
+                 "needs --max-credits.")(command)
+        command = click.option(
+            "--thinking", type=click.Choice(list(THINKING_LEVELS)),
+            help="Thinking level (Nano Banana 2.1 and 3).")(command)
+        command = click.option(
+            "--resolution", type=click.Choice(list(RESOLUTIONS)),
+            help="Output resolution (Nano Banana 3 only).")(command)
+    help_text = (f"Generate {kind}s with Google Flow. Flow quotes the price in its chat before "
+                 "generating; without --max-credits a priced request only shows Flow's quote and "
+                 "spends nothing"
+                 + ("; 0-credit asks are answered yes (Nano Banana 3 and 2.1 cost 0 credits as "
+                    "of 2026-12-12)." if kind == "image" else "."))
     return flow.command(kind, help=help_text)(command)
 
 
@@ -512,18 +526,25 @@ def media_cmd(state: CliState, project: str | None, kind: str | None, visible: b
 @flow.command("download")
 @click.argument("media_id")
 @click.option("--project", help="Flow project id or link (default: the 'aistudio' project).")
+@click.option("--upscale", type=click.Choice(list(UPSCALE_SIZES)),
+              help="Download an image upscaled; Flow's upscale price is unmeasured, so this "
+                   "needs --max-credits.")
+@click.option("--max-credits", type=click.IntRange(0),
+              help="Spend at most this many credits on --upscale.")
 @click.option("-o", "--out", type=click.Path(path_type=Path), help="Output file.")
 @click.option("--force", is_flag=True, help="Overwrite the output file if it exists.")
 @click.option("--visible", is_flag=True, help="Show the browser window.")
 @json_option
 @click.pass_obj
 @handle_errors
-def download_cmd(state: CliState, media_id: str, project: str | None, out: Path | None,
-                 force: bool, visible: bool, json_output: bool) -> None:
-    """Download one Flow media by id (free)."""
+def download_cmd(state: CliState, media_id: str, project: str | None, upscale: str | None,
+                 max_credits: int | None, out: Path | None, force: bool, visible: bool,
+                 json_output: bool) -> None:
+    """Download one Flow media by id (free; --upscale needs --max-credits)."""
     state.require_browser()
     _finish(asyncio.run(flow_download(state.profile(), media_id, project=project, out=out,
-                                      overwrite=force, visible=visible)), json_output)
+                                      overwrite=force, visible=visible, upscale=upscale,
+                                      max_credits=max_credits)), json_output)
 
 
 @flow.group("character")

@@ -1,9 +1,11 @@
 import pytest
 
 from aistudio._flow.models import (
+    ASPECTS,
     Decision,
     Expect,
     check_options,
+    check_upscale,
     decide,
     find_model,
     instruction,
@@ -19,10 +21,18 @@ EXPECT = Expect(kind="video", count=1, model="Veo 3.1 - Lite", seconds=8)
 
 def test_find_model_by_cli_id_and_kind():
     assert (LITE.label, LITE.durations) == ("Veo 3.1 - Lite", (4, 6, 8))
-    assert find_model("NANO-BANANA-PRO", "image").label == "Nano Banana Pro"
+    assert find_model("NANO-BANANA-3", "image").label == "Nano Banana 3"
+    assert find_model("nano-banana-2.1", "image").label == "Nano Banana 2.1"
+    assert find_model("nano-banana-2-lite", "image").label == "Nano Banana 2 Lite"
     with pytest.raises(ValidationError) as info:
         find_model("veo-3.1-lite", "image")
     assert "flow video" in info.value.hint
+
+
+def test_retired_nano_banana_pro_points_to_nano_banana_3():
+    with pytest.raises(ValidationError) as info:
+        find_model("NANO-BANANA-PRO", "image")
+    assert info.value.hint and "nano-banana-3" in info.value.hint
 
 
 @pytest.mark.parametrize("kind,model,aspect,count,duration", [
@@ -46,11 +56,50 @@ def test_check_options_accepts_valid_choices():
     check_options("image", None, "3:4", 2, None)
 
 
+def test_image_aspects_and_model_tuning_options():
+    assert len(ASPECTS["image"]) == 14
+    nb2_lite = find_model("nano-banana-2-lite", "image")
+    nb21 = find_model("nano-banana-2.1", "image")
+    nb3 = find_model("nano-banana-3", "image")
+    for aspect in ASPECTS["image"]:
+        check_options("image", nb3, aspect, 1, None, resolution="2k", thinking="high")
+    check_options("image", nb21, "1:1", 1, None, thinking="medium")
+    for kwargs in ({"resolution": "1k"}, {"thinking": "low"}):
+        with pytest.raises(ValidationError):
+            check_options("image", nb2_lite, "1:1", 1, None, **kwargs)
+        with pytest.raises(ValidationError):
+            check_options("video", LITE, "16:9", 1, 8, **kwargs)
+    with pytest.raises(ValidationError) as info:
+        check_options("image", nb21, "1:1", 1, None, resolution="2k")
+    assert info.value.hint and "nano-banana-3" in info.value.hint
+    for bad in ({"resolution": "4k"}, {"thinking": "off"}):
+        with pytest.raises(ValidationError):
+            check_options("image", nb3, "1:1", 1, None, **bad)
+
+
+def test_check_upscale_needs_a_positive_budget_and_image_kind():
+    check_upscale("image", None, None)
+    check_upscale("image", "2k", 1)
+    check_upscale("image", "4k", 10)
+    for budget in (None, 0):
+        with pytest.raises(ValidationError) as info:
+            check_upscale("image", "4k", budget)
+        assert "--max-credits" in info.value.message
+    with pytest.raises(ValidationError):
+        check_upscale("video", "2k", 10)
+    with pytest.raises(ValidationError):
+        check_upscale("image", "8k", 10)
+
+
 def test_instruction_is_explicit():
     text = instruction("video", "a red apple", count=2, model_label="Veo 3.1 - Lite", seconds=8,
                        aspect="9:16")
     assert text == ("Generate exactly 2 8-second videos with Veo 3.1 - Lite in 9:16. Do not make "
                     "a storyboard or any other videos. " + FRESH + " Prompt: a red apple")
+    tuned = instruction("image", "a lighthouse", count=1, model_label="Nano Banana 3",
+                        seconds=None, aspect="8:1", resolution="2k", thinking="high")
+    assert ("Generate exactly 1 image with Nano Banana 3 in 8:1 at 2k resolution "
+            "with high thinking.") in tuned
 
 
 FRESH = ("This is a new request: earlier cancelled requests do not apply, so ask for permission "

@@ -729,3 +729,36 @@ def test_the_confirm_setting_matches_flows_current_and_old_names():
     assert ASKS_FIRST.search("Always - ask for confirmation before generating")
     assert not ASKS_FIRST.search("Always approve in project")
     assert not ASKS_FIRST.search("Never info")
+
+
+async def test_read_defaults_reads_image_resolution_and_thinking(fake_ui):
+    shown = "image Image defaults \U0001f34c Nano Banana 3, 21:9, 1 output arrow_forward"
+    radios = {("radio", name): [True] for name in ("^1k$", "^2k$", "^low$", "^medium$", "^high$")}
+    ui = fake_ui(
+        visible={**GEAR, **radios},
+        inner={IMAGE_ROW: [shown]},
+        checks={ALWAYS: [True], ("radio", "^2k$", 0): [True], ("radio", "^high$", 0): [True]},
+        url=f"https://flow.google.com/project/{PID}",
+    )
+    defaults = await FlowPage(ui).read_defaults("image")
+    assert defaults == Defaults("Nano Banana 3", "21:9", 1, resolution="2k", thinking="high")
+    assert defaults.asks is True
+    assert ("activate", "button", r"^Image defaults\b", 0) in ui.ops
+
+
+async def test_download_upscaled_opens_download_media_then_picks_size(fake_ui):
+    from aistudio.exceptions import BrowserError
+
+    edit_url = f"https://flow.google.com/project/{PID}/edit/m1"
+    ui = fake_ui(url=edit_url, downloads={("menuitem", "4K Upscaled"): [b"\x89PNG4k"]})
+    data = await FlowPage(ui).download_upscaled(PID, "m1", "4k")
+    assert data == b"\x89PNG4k"
+    assert ui.ops == [
+        ("goto", edit_url),
+        ("click", "button", "Download media", 0),
+        ("download_by_click", "menuitem", "4K Upscaled"),
+    ]
+    wrong = fake_ui(url=f"https://flow.google.com/project/{PID}")
+    with pytest.raises(BrowserError):
+        await FlowPage(wrong).download_upscaled(PID, "m1", "4k")
+    assert wrong.ops == [("goto", edit_url)]

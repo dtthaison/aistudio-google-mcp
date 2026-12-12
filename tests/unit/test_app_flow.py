@@ -587,14 +587,35 @@ async def test_a_free_run_declines_anything_left_waiting(logged_in_profile, tmp_
     assert ("reject",) in pages[0].calls and not any(c[0] == "approve" for c in pages[0].calls)
 
 
-async def test_an_unmeasured_image_model_is_refused(logged_in_profile, tmp_path):
-    # Plan F review I3: Flow may generate without asking, so an unmeasured model could charge
-    # with no budget at all.
-    kw, pages, _ = harness(defaults=Defaults("Nano Banana Pro", "16:9", 1, asks=True))
-    with pytest.raises(ValidationError) as info:
-        await flow_generate(logged_in_profile(), "image", "a lemon", out=tmp_path / "x.png", **kw)
-    assert "Nano Banana Pro" in info.value.message and "nano-banana-2.1" in info.value.hint
-    assert not any(c[0] == "submit" for c in pages[0].calls)
+async def test_nano_banana_3_zero_credit_chat_ask_is_answered_yes(logged_in_profile, tmp_path):
+    asked = ("I will generate 1 image using Nano Banana 3 in 16:9 aspect ratio. "
+             "Generating 1 image will cost 0 credits (Free). Do you want to proceed?")
+    kw, pages, _ = harness(
+        turn=[AgentTurn(asked, None, chat_ask=chat_ask(asked)),
+              AgentTurn("Here it is.", None, generated=made(("g1", "Nano Banana 3")))],
+        credit_values=(1010, 1010),
+    )
+    result = await flow_generate(logged_in_profile(), "image", "a lemon", model="nano-banana-3",
+                                 resolution="2k", thinking="high", out=tmp_path / "x.png", **kw)
+    assert result["status"] == "done" and result["model"] == "nano-banana-3"
+    assert result["credits_spent"] == 0
+    assert [f["media_id"] for f in result["files"]] == ["g1"]
+    assert [c for c in pages[0].calls if c[0] == "submit"][-1] == ("submit", "yes")
+
+
+async def test_nano_banana_3_priced_chat_ask_without_budget_only_quotes(logged_in_profile,
+                                                                        tmp_path):
+    asked = ("I will generate 1 image using Nano Banana 3 in 16:9 aspect ratio. "
+             "Generating 1 image will cost 4 credits. Do you want to proceed?")
+    turn = AgentTurn(asked, Quote(1, "image", 4), chat_ask=chat_ask(asked), quote_source="chat")
+    kw, pages, _ = harness(turn=turn)
+    result = await flow_generate(logged_in_profile(), "image", "a lemon", model="nano-banana-3",
+                                 out=tmp_path / "x.png", **kw)
+    assert result["status"] == "quoted" and result["credits"] == 4
+    assert result["quote_source"] == "chat"
+    assert ("reject",) in pages[0].calls and not pages[0].started
+    assert not any(c[0] in ("approve", "chat yes") for c in pages[0].calls)
+    assert ("submit", "yes") not in pages[0].calls
 
 
 
