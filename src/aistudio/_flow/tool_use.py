@@ -214,7 +214,8 @@ class ToolSession:
         self._downloads: list[Any] = []
         self._page.on("download", lambda download: self._downloads.append(download))
 
-    async def open(self, url: str, *, timeout_s: float = 60.0) -> None:
+    async def open(self, url: str, *, timeout_s: float = 60.0) -> str:
+        """Load the tool and return its URL after any Flow remix redirect."""
         try:  # Flow's page never reaches "load" while the Tool's frame keeps loading (live)
             await self._page.goto(url, wait_until="commit")
         except Exception as exc:  # playwright: network, closed target
@@ -233,7 +234,7 @@ class ToolSession:
                     if await frame.evaluate(_COUNT):
                         self._frame = frame
                         await self.settle(timeout_s=10.0)
-                        return
+                        return str(self._page.url)
                 except Exception:  # noqa: S112 (the frame was replaced while it compiled)
                     continue
         raise BrowserError("the Tool did not start in Flow",
@@ -241,6 +242,14 @@ class ToolSession:
 
     async def controls(self) -> list[Control]:
         return [Control(**c) for c in await self._frame.evaluate(_CONTROLS)]
+
+    async def evaluate(self, js: str, arg: Any = None) -> Any:
+        """Read tool-specific state from its sandboxed frame."""
+        try:
+            return await self._frame.evaluate(js, arg)
+        except Exception as exc:  # playwright: the frame was replaced or the DOM changed
+            raise BrowserError("could not read the tool's screen",
+                               hint="check the tool in Flow and try again") from exc
 
     async def text(self) -> str:
         return str(await self._frame.evaluate("() => document.body.innerText")).strip()

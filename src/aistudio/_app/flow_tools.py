@@ -19,7 +19,7 @@ from aistudio._browser.ui import open_browser
 from aistudio._flow.download import download_signed
 from aistudio._flow.page import CREATE_TOOL_URL, PROJECT_URL, TOOL_URL, FlowPage, ToolBuild
 from aistudio._flow.rows import FlowTool, ToolFile
-from aistudio._flow.tool_use import Step, ToolSession, parse_steps, ready, resolve
+from aistudio._flow.tool_use import Control, Step, ToolSession, parse_steps, ready, resolve
 from aistudio.exceptions import BrowserError, NotFoundError, ServerError, ValidationError
 from aistudio.paths import Profile
 
@@ -183,7 +183,8 @@ _POLL_S = 2.0
 
 
 async def _wait(session: Any, step: Step, timeout_s: float,
-                pause: Callable[[float], Awaitable[Any]]) -> float:
+                pause: Callable[[float], Awaitable[Any]], *,
+                timeout_option: str = "--step-timeout") -> float:
     """Poll the Tool until a wait step's condition holds; seconds waited (in polls)."""
     polls = max(1, math.ceil(timeout_s / _POLL_S))
     text = ""
@@ -197,8 +198,20 @@ async def _wait(session: Any, step: Step, timeout_s: float,
     what = "the control" if step.wait == "control" else "the text"
     last = " ".join(text.split())[-200:]
     raise BrowserError(f"waited {timeout_s:.0f} s for {what} {str(step.target)!r}",
-                       hint=f"raise --step-timeout if the tool is still working; its screen "
+                       hint=f"raise {timeout_option} if the tool is still working; its screen "
                             f"ended with: {last}")
+
+
+async def _act_control(session: Any, control: Control, value: str | None,
+                       timeout_s: float) -> str | None:
+    kept = await session.act(control, value)
+    await session.settle(timeout_s=timeout_s)
+    return kept
+
+
+def _credit_report(before: int | None, after: int | None) -> dict[str, int | None]:
+    return {"credits_before": before, "credits_after": after,
+            "credits_spent": None if before is None or after is None else before - after}
 
 
 async def flow_tool_use(profile: Profile, ref: str, steps: list[str], out_dir: Path, *,
@@ -249,8 +262,7 @@ async def flow_tool_use(profile: Profile, ref: str, steps: list[str], out_dir: P
                 done.append({"step": raw, "wait": step.wait, "waited_s": waited})
                 continue
             control = resolve(await session.controls(), step.target)
-            kept = await session.act(control, step.value)
-            await session.settle(timeout_s=step_timeout_s)
+            kept = await _act_control(session, control, step.value, step_timeout_s)
             done.append({"step": raw, "control": control.n, "label": control.label,
                          "kind": control.kind, "value": kept})
         saved = await session.save_downloads(out_dir, force=force) if parsed else []
@@ -265,19 +277,20 @@ async def flow_tool_use(profile: Profile, ref: str, steps: list[str], out_dir: P
         "saved_to_flow": to_flow,
         "controls": controls, "text": text[:4000], **_remix_warnings(tool)}
     if spends:
-        result.update(credits_before=before, credits_after=after,
-                      credits_spent=None if before is None or after is None else before - after)
+        result.update(_credit_report(before, after))
     return result
 
 
 async def _saved_to_flow(page: Any, project_id: str, known: set[str], folder: Path,
                          downloader: Callable[[str], Any],
-                         pause: Callable[[float], Awaitable[Any]]) -> list[dict[str, Any]]:
+                         pause: Callable[[float], Awaitable[Any]], *, expected: int = 1,
+                         keep_tool_open: bool = False) -> list[dict[str, Any]]:
     """Download what the Tool added to the project. Flow can list a save a few seconds late."""
     new: list[Any] = []
+    contents = page.read_contents if keep_tool_open else page.contents
     for attempt in range(_SAVE_POLLS):
-        new = [m for m in (await page.contents(project_id)).media if m.media_id not in known]
-        if new or attempt == _SAVE_POLLS - 1:
+        new = [m for m in (await contents(project_id)).media if m.media_id not in known]
+        if len(new) >= expected or attempt == _SAVE_POLLS - 1:
             break
         await pause(5.0)
     folder.mkdir(parents=True, exist_ok=True)
