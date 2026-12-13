@@ -21,7 +21,13 @@ def test_svg_busy_uses_visible_editor_status_and_ignores_artwork():
       parentElement: {closest: s => s === 'svg' && inSvg,
                       getClientRects: () => visible ? [1] : []}
     });
-    const scene = {outerHTML: '<svg/>'};
+    // a fake <svg>: plates (by href) and live text
+    const svg = (hrefs, words) => ({getElementsByTagName: tag =>
+      tag === 'image' ? hrefs.map(h => ({getAttribute: a => a === 'href' ? h : null})) :
+      tag === 'text' ? words.map(textContent => ({textContent})) :
+      Array(hrefs.length + words.length + 1)});
+    let scene = svg(['data:image/png;base64,OLD'], ['RIDE']);
+    const icon = svg([], []);
     // the artwork's own text, a hidden status, and the editor's hint line
     const texts = [text('WORKING TOGETHER', true), text('Generating...', false, false),
       text('Creates new editable layers & live text · takes up to 2 min')];
@@ -29,13 +35,15 @@ def test_svg_busy_uses_visible_editor_status_and_ignores_artwork():
     global.document = {
       body: {},
       createTreeWalker: () => { let i = 0; return {nextNode: () => texts[i++] || null}; },
-      querySelectorAll: s => s === 'svg' ? [scene] : progress
+      querySelectorAll: s => s === 'svg' ? [icon, scene] : progress
     };
     probe(true);
-    scene.outerHTML = '<svg><text>WORKING TOGETHER</text></svg>';
+    assert.deepEqual(probe(false).changed, [false, false]);
+    scene = svg(['data:image/png;base64,NEW'], ['WORKING TOGETHER']);
     let state = probe(false);
-    assert.equal(state.busy, false);
-    assert.deepEqual(state.changed, [true]);
+    assert.equal(state.busy, false);  // the artwork's own text is not a status
+    assert.deepEqual(state.changed, [false, true]);
+    assert.deepEqual(state.sizes, [0, 3]);  // the icon has no plates
     texts.push(text('Restoring editable layers...'));  // a plain div, outside the svg
     assert.equal(probe(false).busy, true);
     texts.pop();
@@ -81,8 +89,8 @@ def test_decode_image_url_refuses_anything_else(url):
 
 def test_largest_svg_skips_small_icons():
     assert largest_svg([]) is None
-    assert largest_svg([300, 1200, 2000]) is None
-    assert largest_svg([300, 50_000, 2500]) == 1
+    assert largest_svg([0, 0]) is None
+    assert largest_svg([0, 40, 3]) == 1
 
 
 def test_image_size_reads_png_and_jpeg_headers():

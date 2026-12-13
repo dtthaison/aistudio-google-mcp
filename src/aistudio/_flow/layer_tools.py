@@ -27,10 +27,10 @@ LAYER_STATE = r"""previous => {
 # Keep the previous scene in the frame, where comparing it costs no browser round trips for
 # the base64 plates (over 20 MB observed). Send the new SVG to Python only when it is ready.
 SVG_STATE = r"""baseline => {
+  // Cheap on purpose: the editor keeps several 20-50 MB scenes in the page, and reading
+  // their outerHTML every poll took 26-93 s live and once took the remote browser down.
+  // A scene is an <svg> with <image> plates; its signature is what a new scene changes.
   const key = Symbol.for('aistudio.svgEditor');
-  // Status text anywhere on the page counts, but not text inside the artwork's <svg>
-  // (a poster can say "WORKING TOGETHER"). Live: "Restoring editable layers..." sits in a
-  // plain div while the editor reloads its last scene.
   const walker = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
   let busy = [...document.querySelectorAll('[role=progressbar], progress, [aria-busy=true]')]
     .some(el => !el.closest('svg') && el.getClientRects().length > 0);
@@ -41,12 +41,23 @@ SVG_STATE = r"""baseline => {
         .test(node.textContent);
   }
   const nodes = [...document.querySelectorAll('svg')];
-  const markup = nodes.map(el => el.outerHTML);
-  if (baseline) document[key] = {previous: new Set(markup), nodes};
-  else document[key] = {previous: document[key]?.previous ?? new Set(), nodes};
+  const signature = el => {
+    const images = [...el.getElementsByTagName('image')].map(img => {
+      const href = img.getAttribute('href') || img.getAttribute('xlink:href') || '';
+      return href.length + ':' + href.slice(-48);
+    });
+    const texts = [...el.getElementsByTagName('text')].map(t => t.textContent);
+    const count = el.getElementsByTagName('*').length;
+    return count + '|' + images.join(',') + '|' + texts.join('\u241e');
+  };
+  const signatures = nodes.map(signature);
+  if (baseline || !document[key]) document[key] = {previous: new Set(signatures)};
+  document[key].nodes = nodes;
   const previous = document[key].previous;
-  return {busy, sizes: markup.map(html => html.length),
-          changed: markup.map(html => !previous.has(html))};
+  return {busy,
+          sizes: nodes.map(el => el.getElementsByTagName('image').length
+            ? el.getElementsByTagName('*').length : 0),
+          changed: signatures.map(sig => !previous.has(sig))};
 }"""
 
 # A cheap look while the editor restores its last scene: outerHTML of a 48 MB scene took
@@ -99,9 +110,9 @@ def decode_image_url(url: str) -> tuple[str, bytes]:
 
 
 def largest_svg(sizes: list[int]) -> int | None:
-    """Index of the largest inline SVG, ignoring the small SVGs used as UI icons."""
+    """Index of the scene SVG with the most elements; UI icons (no <image>) count as 0."""
     index = max(range(len(sizes)), key=sizes.__getitem__, default=None)
-    return index if index is not None and sizes[index] > 2000 else None
+    return index if index is not None and sizes[index] > 0 else None
 
 
 def image_size(data: bytes, mime: str) -> tuple[int, int]:
