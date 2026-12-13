@@ -69,6 +69,9 @@ _TEMPLATE_CORE = {
 }
 _CLOCK_SKEW_S = 5
 _QUIET_POLLS = 5  # 10 s with no new or running image (flat saves arrive one by one)
+_SVG_PROJECT_HINT = ("the SVG Editor reloads every scene saved in this project before it starts; "
+                     "if the tab ran out of memory, use a new project: "
+                     "`aistudio flow project create <title>`, then pass --project <id>")
 _HIDDEN_CALL = re.compile(r"\bFlow\s*\[|\bFlow\s+\.|"
                           r"\b(?:video|music|audio|speech)\s*(?:\?\.)?\s*\(|"
                           r"\[\s*['\"`](?:video|music|audio|speech)['\"`]\s*\]")
@@ -565,7 +568,13 @@ async def flow_svg(profile: Profile, prompt: str, out: Path, *, project: str | N
     async with _template_run(profile, _SVG_EDITOR, project=project, allow_remix=allow_remix,
                              visible=visible, browser=browser, page_factory=page_factory,
                              session_factory=session_factory) as run:
-        scene = await _create_svg(run, prompt, timeout_s, pause)
+        try:
+            scene = await _create_svg(run, prompt, timeout_s, pause)
+        except BrowserError as exc:
+            # the editor reloads every scene saved in this project first (20-50 MB each);
+            # live, that crashed a remote browser tab, and a new project has none to reload
+            exc.hint = ((exc.hint + ". ") if exc.hint else "") + _SVG_PROJECT_HINT
+            raise
         xml = scene["xml"].encode("utf-8")
         out.mkdir(parents=True, exist_ok=True)
         path = write_file(out / "scene.svg", xml, overwrite=force)

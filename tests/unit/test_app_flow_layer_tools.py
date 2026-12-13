@@ -563,3 +563,18 @@ def test_sticker_prompt_never_picks_the_style_box():
     assert _sticker_prompt(controls).n == 14
     assert _sticker_prompt([Control(5, "text", "Style or change"),
                             Control(9, "text", "Describe it")]).n == 9
+
+
+async def test_svg_failure_suggests_a_new_project(logged_in_profile, tmp_path, monkeypatch):
+    import aistudio._app.flow_layer_tools as tools
+
+    async def crashed(*_a, **_k):
+        raise BrowserError("could not read the tool's screen", hint="check the tool in Flow")
+
+    monkeypatch.setattr(tools, "_create_svg", crashed)
+    kw, _made = gallery_harness([[]], svg=True)
+    with pytest.raises(BrowserError) as err:
+        await flow_svg(logged_in_profile(), "poster", tmp_path / "out", project=PID,
+                       allow_remix=True, timeout_s=30, **kw)
+    assert err.value.hint.startswith("check the tool in Flow. ")
+    assert "flow project create" in err.value.hint
