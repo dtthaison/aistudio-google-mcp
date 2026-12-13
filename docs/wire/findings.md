@@ -1656,6 +1656,9 @@ made-up bodies of the same shape (`prompt_wire` in `tests/conftest.py`).
   Chrome; that save added one image to the project). An editor that kept its last scene shows
   the prompt box without the "Create from prompt" start screen. Image Extract keeps its hidden
   `img.fl-slicing-img` in the DOM after a split, so only a shown one means it is busy. Sticker
-  Maker loads `mediabunny` from cdn.jsdelivr.net: where that host does not resolve, Flow shows
-  "Failed to load external package" and the tool never starts. Credits stayed the
+  Maker loads `mediabunny` from cdn.jsdelivr.net: where that host does not resolve (seen for a
+  few minutes from a Vietnamese ISP, whose resolvers answer `jsdelivr.net` with 1.2.3.4), Flow
+  shows "Failed to load external package" and the tool never starts; it worked again once DNS
+  did. `flow sticker --style die-cut` then gave an RGBA 1024x1024 PNG with the Gemini sparkle
+  mark in a corner and no visible white die-cut border (0 credits). Credits stayed the
   same across all three (0 credits).
