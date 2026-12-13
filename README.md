@@ -188,6 +188,8 @@ Check `remix_created` in the JSON result. Each command logs its run in `aistudio
 reports a drop in credits even if the run fails.
 
 `flow layers` accepts a local PNG, JPEG or WebP file, or a Flow image media ID.
+Form Fill and Parallax Poster run through `flow tool use` with a recipe; see the aistudio skill
+(`integrations/claude-code/aistudio/SKILL.md`) for the tested steps.
 Keep the project idle during sticker and SVG exports. The commands check for fresh images
 and refuse ambiguous results. SVG Editor can save one layered image or several flat PNGs.
 If the gallery is incomplete at `--timeout`, the error gives the counts and the location

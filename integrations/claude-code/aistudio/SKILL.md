@@ -328,6 +328,23 @@ quotes and write each `'` as `'\''`.
       `'Prompt to edit=<change>' 'Apply prompt edit' '?<text shown when done>' 'Export layer PNG'`.
       "Apply prompt edit", "Upscale and enhance" and "Split" are slow: add a wait step before
       exporting, or the export has the layer before the change.
+    - Form Fill (3D text or an image moulded into a shape, in a material; measured 0 credits,
+      ~105 s): `flow tool use <id> --allow-remix --allow-spend --step-timeout 400 -o <dir>
+      'Text Input=<TEXT>' '<material>' '<aspect>' Generate '?Render complete' --json`. Shapes:
+      Circle, Pill, Rectangle, Square, Triangle, Tomato (or Upload your own); materials:
+      Inflatable Vinyl, Sculpted Clay, Translucent Jelly, Liquid Chrome, Matte Architectural Foam,
+      Custom Material (then `'Custom Material Prompt=<text>'`); aspects 1:1, 3:4, 4:3, 16:9, 9:16.
+      The render (PNG) lands in the project and in `-o`.
+    - Parallax Poster (a poster split into depth layers; measured 0 credits, ~3 min):
+      `flow tool use <id> --allow-remix --allow-spend --step-timeout 500 -o <dir> 'Generate ✦'
+      'Describe it=<poster brief>' '2:3' Generate '@Use poster' 'Use poster' --json` saves the
+      poster and its layer PNGs to the project. The tool reopens on its last poster (then
+      'Generate ✦' is missing: list the controls first). Its video export ("Export", "Video",
+      "Render") needs WebGL, which the ShardX browser lacks ("Error creating WebGL context"); try
+      it only with a local `--visible` browser.
+    - Image Brush, Collage and Blueprint Editor are drawing, arranging and room-planning editors
+      driven by the mouse; no one-command recipe. Use them in Flow, or list their controls with
+      `flow tool use <id> --allow-remix --allow-spend` for single steps.
     - Others in the set (Parallax Poster, Blueprint Editor, Image Brush, Collage, Form Fill) are
       not measured: list their controls first and check `credits_spent` afterwards.
   - For transparent PNGs without a tool, `flow image -m nano-banana-3` with "on a fully

@@ -1669,6 +1669,17 @@ made-up bodies of the same shape (`prompt_wire` in `tests/conftest.py`).
   Sticker Maker opens behind a quickstart dialog ("Import Images" / "Write a Prompt"): press one
   of them first. Slow AI steps (Image Extract's "Apply prompt edit", "Upscale and enhance") keep
   running after the step returns; wait with `@LABEL` or `?TEXT` before exporting.
+- **Form Fill and Parallax Poster through `flow tool use` (live 2026-12-13, sochahe22111131).**
+  Form Fill: "Text Input=AISTUDIO", "Liquid Chrome", "16:9", "Generate", wait "?Render complete":
+  105 s, 0 credits; the render (`Flow.generate.image` with Nano Banana 3) is a 1344x756 PNG in
+  the project, plus the uploaded silhouette (960x541 JPEG). The default form is a circle, so
+  the text is moulded into it. Parallax Poster: "Generate ✦", "Describe it=<brief>", "2:3",
+  "Generate" (~2.5 min, then "Try again" / "Use poster"), "Use poster" splits it with
+  `Flow.generate.imageLayers` into a background and 4 layers (186 s in all, 0 credits; 6 images
+  saved to the project). The tool keeps its project (autosave) and reopens on it, without the
+  start screen. Export > Video > Render failed in the ShardX browser: "THREE.WebGLRenderer:
+  Error creating WebGL context" (no WebGL on the VPS). Image Brush, Collage and Blueprint Editor
+  are mouse-driven editors (paint strokes, drag pieces, draw rooms); not wrapped.
 - **What `flow layers`, `flow sticker` and `flow svg` rely on (from the same live session).**
   Image Extract lists its layers as `.fl-layer-row` rows (`data-id`, `data-idx`) whose thumbnail
   `img` holds the full layer as a base64 PNG or JPEG data URL, named by its `alt`; while it
