@@ -1675,3 +1675,10 @@ made-up bodies of the same shape (`prompt_wire` in `tests/conftest.py`).
   out-of-memory killer during the restore three times in a row; the CLI then reports "could
   not read the tool's screen". Each run adds one more saved scene, so it gets worse with use.
   Sticker Maker and Image Extract were not affected.
+- **SVG Editor scenes are stored per Flow project (live 2026-12-13).** The editor keeps its
+  canvas in `Flow.storage` under fixed keys (`svgEditor.layers.v1`, `svgEditor.settings.v1`),
+  and every new prompt adds its result as more layers to that canvas. That storage is
+  per project: in the project used for testing, raising the ShardX cap to 8 GB stopped the
+  kernel kills, but the tab still died about 100 s into the restore. In a newly created,
+  empty project the same command finished in 231 s: a 19.6 MB `scene.svg` with "MOON" as
+  live text, 1 gallery image, 0 credits. So the fix is a new project, not more memory.
