@@ -151,6 +151,9 @@ async def test_opening_the_template_needs_allow_remix(logged_in_profile, tmp_pat
     ([MY_EXTRACT], EXTRACT_CODE + " Flow.generate.video({});"),
     ([MY_EXTRACT], EXTRACT_CODE + " Flow ['generate'].video({});"),
     ([MY_EXTRACT], EXTRACT_CODE + " Flow .generate.video({});"),
+    ([MY_EXTRACT], EXTRACT_CODE + " const g = Flow.generate; g.video({});"),
+    ([MY_EXTRACT], EXTRACT_CODE + " const g = Flow.generate; g?.music?.({});"),
+    ([MY_EXTRACT], EXTRACT_CODE + " const g = Flow.generate; g['video']({});"),
     ([MY_EXTRACT], EXTRACT_CODE + " Flow.camera.capture();"),
     ([MY_EXTRACT], "Flow.upload({});"),
     ([MY_EXTRACT], ""),
@@ -442,7 +445,9 @@ async def test_ambiguous_gallery_lists_ids_without_downloading(logged_in_profile
 async def test_svg_waits_for_the_right_gallery_count(logged_in_profile, tmp_path, layered):
     count = 1 if layered else 4
     images = [gallery_image(f"m{n}") for n in range(count)]
-    kw, made = gallery_harness([[]] + [images[:count // 2]] * 8 + [images], svg=True,
+    # the rest of a flat save is listed as running (status 2) until it is done
+    running = [gallery_image(m.media_id, status=2) for m in images[count // 2:]]
+    kw, made = gallery_harness([[]] + [images[:count // 2] + running] * 8 + [images], svg=True,
                                layered=layered)
     got = await flow_svg(logged_in_profile(), "poster", tmp_path / "out", project=PID,
                          allow_remix=True, timeout_s=60, **kw)
@@ -490,3 +495,40 @@ async def test_sticker_prompt_retries_when_the_box_is_replaced():
     session = Session()
     await _set_prompt(session, [Control(19, "text", "Describe your sticker")], "panda", 1.0, pause)
     assert session.tries == 2
+
+
+async def test_sticker_prompt_retries_while_the_box_is_absent():
+    from aistudio._app.flow_layer_tools import _set_prompt
+
+    class Session:
+        def __init__(self):
+            self.lists, self.set = 0, None
+
+        async def controls(self):
+            self.lists += 1
+            return [] if self.lists == 1 else [Control(21, "text", "Describe your sticker")]
+
+        async def act(self, control, value):
+            if control.n == 19:
+                raise ValidationError("could not set control 19: Error: control is gone")
+            self.set = value
+            return value
+
+        async def settle(self, *, timeout_s=30.0, quiet_s=1.2):
+            pass
+
+    async def pause(_s):
+        pass
+
+    session = Session()
+    await _set_prompt(session, [Control(19, "text", "Describe your sticker")], "panda", 1.0, pause)
+    assert session.set == "panda"
+
+
+async def test_svg_waits_while_a_gallery_image_is_still_running(logged_in_profile, tmp_path):
+    done, running = gallery_image("a"), gallery_image("b", status=2)
+    finished = gallery_image("b")
+    kw, made = gallery_harness([[]] + [[done, running]] * 10 + [[done, finished]], svg=True)
+    got = await flow_svg(logged_in_profile(), "poster", tmp_path / "out", project=PID,
+                         allow_remix=True, timeout_s=120, **kw)
+    assert got["gallery_received"] == 2

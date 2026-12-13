@@ -67,7 +67,7 @@ _TEMPLATE_CORE = {
     "SVG Editor": "Flow.generate.svgLayers",
 }
 _CLOCK_SKEW_S = 5
-_QUIET_POLLS = 15  # 30 s without a new image (flat saves arrive one by one)
+_QUIET_POLLS = 5  # 10 s with no new or running image (flat saves arrive one by one)
 _REMIX_HINT = ("pass --allow-remix to open Google's template, or use flow tool use "
                "with a specific id")
 STICKER_STYLES = {
@@ -94,9 +94,13 @@ async def _matches_template(page: Any, tool: FlowTool, name: str, *,
     calls = set(_flow_calls(files))
     if not calls or any(call.startswith("Flow.generate.video") for call in calls):
         return False
-    # `Flow ['generate']`, `Flow .generate` or `generate?.video` would hide a call from
-    # _flow_calls; none of these shapes is in Google's templates.
-    hidden = re.compile(r"\bFlow\s*\[|\bFlow\s+\.|generate\s*(?:\?\.|\.|\[\s*['\"])\s*video\b")
+    # `Flow ['generate']`, `Flow .generate`, or a paid generator reached through an alias
+    # (`const g = Flow.generate; g.video()`, `g['video']`) would hide a call from _flow_calls.
+    # Google's templates alias Flow.generate too, so refuse any call of a paid generator name;
+    # none of these shapes is in the three templates (checked 2026-12-13).
+    hidden = re.compile(r"\bFlow\s*\[|\bFlow\s+\.|"
+                        r"\.\s*(?:video|music|audio|speech)\s*(?:\?\.)?\s*\(|"
+                        r"\[\s*['\"`](?:video|music|audio|speech)['\"`]\s*\]")
     if (_TEMPLATE_CORE[name] in calls and calls <= _TEMPLATE_CALLS[name]
             and not any(hidden.search(file.text) for file in files)):
         return True
@@ -385,15 +389,17 @@ async def _save_gallery(run: _TemplateRun, button: str, out: Path, timeout_s: fl
 
     async def images() -> list[FlowMedia] | None:
         contents = await run.page.read_contents(run.project)
-        fresh = {m.media_id: m for m in contents.media
-                 if m.media_id not in known and m.created is not None and m.created >= started
-                 and m.status in (None, 3) and _media_kind(m) == "image"}
+        recent = [m for m in contents.media
+                  if m.media_id not in known and m.created is not None and m.created >= started
+                  and _media_kind(m) == "image"]
+        fresh = {m.media_id: m for m in recent if m.status in (None, 3)}
+        pending = any(m.status == 2 for m in recent)
         stable = seen == fresh.keys()
         seen.update(fresh)
         if expected is not None and len(seen) > expected:
             raise BrowserError(f"ambiguous {progress()}: {', '.join(sorted(seen))}",
                                hint="check the project's gallery in Flow before retrying")
-        quiet["polls"] = quiet["polls"] + 1 if stable and fresh else 0
+        quiet["polls"] = quiet["polls"] + 1 if stable and fresh and not pending else 0
         if expected is None:
             # how many a save makes depends on the Flow build (one layered SVG, or flat
             # PNGs per layer): take the set once it has stopped growing for a few polls
@@ -431,7 +437,8 @@ async def _set_prompt(session: Any, controls: list[Control], subject: str, settl
             await _act_control(session, _sticker_prompt(controls), subject, settle_s)
             return
         except ValidationError as exc:
-            if "control is gone" not in str(exc) or attempt == 2:
+            gone = "control is gone" in str(exc) or "no control" in str(exc)
+            if not gone or attempt == 2:
                 raise
         await pause(1.0)
         controls = await session.controls()

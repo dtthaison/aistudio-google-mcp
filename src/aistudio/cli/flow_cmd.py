@@ -1236,7 +1236,9 @@ def svg_cmd(state: CliState, prompt: str, out: Path, timeout: int, force: bool,
         svg = data["svg"]
         stdout.print(f"{svg['path']}  ({svg['bytes']} bytes, {svg['images']} images, "
                      f"{svg['texts']} texts)", markup=False)
-        stdout.print(f"Gallery images: {data['gallery_received']} of {data['gallery_expected']}")
+        expected = data["gallery_expected"]
+        stdout.print(f"Gallery images: {data['gallery_received']}"
+                     + ("" if expected is None else f" of {expected}"))
         for item in data["saved"]:
             stdout.print(f"{item['path']}  (Flow media {item['media_id']})", markup=False)
         _render_template_credits(data)
