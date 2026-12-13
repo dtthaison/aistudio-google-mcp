@@ -154,6 +154,7 @@ async def test_opening_the_template_needs_allow_remix(logged_in_profile, tmp_pat
     ([MY_EXTRACT], EXTRACT_CODE + " const g = Flow.generate; g.video({});"),
     ([MY_EXTRACT], EXTRACT_CODE + " const g = Flow.generate; g?.music?.({});"),
     ([MY_EXTRACT], EXTRACT_CODE + " const g = Flow.generate; g['video']({});"),
+    ([MY_EXTRACT], EXTRACT_CODE + " const {video} = Flow.generate; video({});"),
     ([MY_EXTRACT], EXTRACT_CODE + " Flow.camera.capture();"),
     ([MY_EXTRACT], "Flow.upload({});"),
     ([MY_EXTRACT], ""),

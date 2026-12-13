@@ -68,6 +68,11 @@ _TEMPLATE_CORE = {
 }
 _CLOCK_SKEW_S = 5
 _QUIET_POLLS = 5  # 10 s with no new or running image (flat saves arrive one by one)
+_HIDDEN_CALL = re.compile(r"\bFlow\s*\[|\bFlow\s+\.|"
+                          r"\b(?:video|music|audio|speech)\s*(?:\?\.)?\s*\(|"
+                          r"\[\s*['\"`](?:video|music|audio|speech)['\"`]\s*\]")
+# block comments, and line comments not inside a URL (`https://`)
+_COMMENT = re.compile(r"/\*.*?\*/|(?<![:\\])//[^\n]*", re.S)
 _REMIX_HINT = ("pass --allow-remix to open Google's template, or use flow tool use "
                "with a specific id")
 STICKER_STYLES = {
@@ -95,14 +100,12 @@ async def _matches_template(page: Any, tool: FlowTool, name: str, *,
     if not calls or any(call.startswith("Flow.generate.video") for call in calls):
         return False
     # `Flow ['generate']`, `Flow .generate`, or a paid generator reached through an alias
-    # (`const g = Flow.generate; g.video()`, `g['video']`) would hide a call from _flow_calls.
-    # Google's templates alias Flow.generate too, so refuse any call of a paid generator name;
+    # (`g.video()`, `g['video']`, `const {video} = Flow.generate; video()`) would hide a call
+    # from _flow_calls. Google's templates alias Flow.generate too, so refuse any call of a
+    # paid generator's name in the code (comments removed: Sticker Maker's say "a video (...)");
     # none of these shapes is in the three templates (checked 2026-12-13).
-    hidden = re.compile(r"\bFlow\s*\[|\bFlow\s+\.|"
-                        r"\.\s*(?:video|music|audio|speech)\s*(?:\?\.)?\s*\(|"
-                        r"\[\s*['\"`](?:video|music|audio|speech)['\"`]\s*\]")
     if (_TEMPLATE_CORE[name] in calls and calls <= _TEMPLATE_CALLS[name]
-            and not any(hidden.search(file.text) for file in files)):
+            and not any(_HIDDEN_CALL.search(_COMMENT.sub(" ", file.text)) for file in files)):
         return True
     # With permission, a redirect to an older copy may expose additional SDK calls.
     # Trust those only if every source file matches the actual first-party template.
