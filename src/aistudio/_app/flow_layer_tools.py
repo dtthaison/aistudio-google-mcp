@@ -538,8 +538,11 @@ async def _create_svg(run: _TemplateRun, prompt: str, timeout_s: float,
 
     async def canvas() -> dict[str, Any] | None:
         state = await session.evaluate(SVG_STATE, False)
-        index = largest_svg(state["sizes"])
-        if state.get("busy") or index is None or not state["changed"][index]:
+        # the page also holds the restored older scenes, which can be larger than the new one
+        sizes = [size if changed else 0
+                 for size, changed in zip(state["sizes"], state["changed"], strict=True)]
+        index = largest_svg(sizes)
+        if state.get("busy") or index is None:
             return None
         return await session.evaluate(SERIALIZE_SVG, index)
 

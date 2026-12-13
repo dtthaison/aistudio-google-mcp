@@ -341,8 +341,9 @@ class SvgSession(FakeSession):
             restoring = sum(1 for label, _ in self.calls if label == "settled?") <= self.restoring
             return {"busy": restoring, "shape": "3" if restoring else "3,120"}
         if js == SVG_STATE:
-            return {"sizes": [10, 5000], "changed": [False, True]}
-        assert js == SERIALIZE_SVG and arg == 1
+            # an icon, a larger restored scene, and the new scene
+            return {"sizes": [0, 9000, 5000], "changed": [False, False, True]}
+        assert js == SERIALIZE_SVG and arg == 2  # the new scene, not the larger old one
         return {"xml": "<svg/>", "images": 3, "texts": 1, "layered": self.layered}
 
 
