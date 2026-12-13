@@ -306,20 +306,22 @@ def _png_complete(data: bytes) -> bool:
 
 
 def _webp_complete(data: bytes) -> bool:
-    """True when the file is as long as its RIFF size says (when set), every chunk fits, and
-    one of them holds image data (VP8, VP8L or an animation frame)."""
+    """True when the file is as long as its RIFF size says (when set), every chunk inside that
+    size fits, and one of them holds image data (VP8, VP8L, or a frame past its header)."""
     declared = int.from_bytes(data[4:8], "little")
     if declared and len(data) < 8 + declared:
         return False
+    limit = 8 + declared if declared else len(data)
     pos, image = 12, False
-    while pos + 8 <= len(data):
+    while pos + 8 <= limit:
         kind = data[pos:pos + 4]
         size = int.from_bytes(data[pos + 4:pos + 8], "little")
         pos += 8 + size + (size & 1)
-        if pos > len(data) + (size & 1):  # the pad byte after an odd chunk may be missing
+        if pos > limit + (size & 1):  # the pad byte after an odd chunk may be missing
             return False
-        image = image or kind in (b"VP8 ", b"VP8L", b"ANMF")
-    return image and pos >= len(data)
+        image = image or (kind in (b"VP8 ", b"VP8L") and size > 0) or (
+            kind == b"ANMF" and size > 16)
+    return image and pos >= limit
 
 
 def _jpeg_complete(data: bytes) -> bool:

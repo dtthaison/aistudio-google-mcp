@@ -280,7 +280,7 @@ async def test_layers_reject_non_images_before_chrome(logged_in_profile, tmp_pat
 
 
 @pytest.mark.parametrize("data", [png(8, 8), JPEG,
-                                  b"RIFF\x10\x00\x00\x00WEBPVP8 \x02\x00\x00\x00ab"])
+                                  b"RIFF\x0e\x00\x00\x00WEBPVP8 \x02\x00\x00\x00ab"])
 async def test_layers_accept_image_signatures_without_extensions(logged_in_profile, tmp_path, data):
     image = tmp_path / "input"
     image.write_bytes(data)
@@ -649,9 +649,12 @@ def test_png_and_webp_are_checked_chunk_by_chunk():
     from aistudio._app.flow_layer_tools import _png_complete, _webp_complete
     assert _png_complete(png(8, 8) + b"\x00" * 50)  # padding after IEND is fine
     assert not _png_complete(png(8, 8)[:-6])
-    assert _webp_complete(b"RIFF\x10\x00\x00\x00WEBPVP8 \x02\x00\x00\x00ab")
+    assert _webp_complete(b"RIFF\x0e\x00\x00\x00WEBPVP8 \x02\x00\x00\x00ab")
     assert not _webp_complete(b"RIFF\x00\x00\x00\x00WEBPVP8 \x00\x10\x00\x00ab")
     assert not _webp_complete(b"RIFF\x04\x00\x00\x00WEBP")
     vp8x = b"VP8X\x0a\x00\x00\x00" + b"\x00" * 10
     assert not _webp_complete(b"RIFF\x40\x00\x00\x00WEBP" + vp8x)  # header only, cut off
     assert not _webp_complete(b"RIFF\x00\x00\x00\x00WEBP" + vp8x)  # no image chunk at all
+    assert not _webp_complete(b"RIFF\x0c\x00\x00\x00WEBPVP8 \x00\x00\x00\x00")  # empty chunk
+    # a header-only file whose declared size ends before trailing image bytes
+    assert not _webp_complete(b"RIFF\x16\x00\x00\x00WEBP" + vp8x + b"VP8 \x02\x00\x00\x00ab")
