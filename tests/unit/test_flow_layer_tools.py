@@ -1,9 +1,44 @@
 import base64
 import struct
+import subprocess
+from pathlib import Path
 
+import playwright
 import pytest
 
-from aistudio._flow.layer_tools import decode_image_url, image_size, largest_svg
+from aistudio._flow.layer_tools import SVG_STATE, decode_image_url, image_size, largest_svg
+
+
+def test_svg_busy_uses_visible_editor_status_and_ignores_artwork():
+    # Exercise the actual probe with Playwright's bundled JS runtime, without a browser.
+    node = Path(playwright.__file__).parent / "driver" / "node"
+    script = """
+    const assert = require('node:assert/strict');
+    const probe = """ + SVG_STATE + """;
+    const element = (textContent, inSvg = false, visible = true) => ({
+      closest: selector => selector === 'svg' && inSvg,
+      childNodes: [{nodeType: 3, textContent}],
+      getClientRects: () => visible ? [1] : []
+    });
+    const scene = {outerHTML: '<svg/>'};
+    const status = [element('WORKING TOGETHER', true), element('Generating...', false, false),
+      element('Creates new editable layers & live text · takes up to 2 min')];
+    const progress = [];
+    const document = {
+      body: {innerText: 'WORKING TOGETHER'},
+      querySelectorAll: s => s === 'svg' ? [scene] :
+        s.includes('[role=progressbar]') ? progress : s.includes('[role=status]') ? status : []
+    };
+    probe(true);
+    scene.outerHTML = '<svg><text>WORKING TOGETHER</text></svg>';
+    assert.deepEqual(probe(false).changed, [true]);
+    status.push(element('Restoring editable layers...'));
+    assert.deepEqual(probe(false).sizes, []);
+    status.pop();
+    progress.push(element(''));
+    assert.deepEqual(probe(false).sizes, []);
+    """
+    subprocess.run([node, "-e", script], check=True, timeout=10)
 
 
 def png(width: int, height: int) -> bytes:

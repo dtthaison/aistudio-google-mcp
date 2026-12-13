@@ -283,14 +283,12 @@ async def flow_tool_use(profile: Profile, ref: str, steps: list[str], out_dir: P
 
 async def _saved_to_flow(page: Any, project_id: str, known: set[str], folder: Path,
                          downloader: Callable[[str], Any],
-                         pause: Callable[[float], Awaitable[Any]], *, expected: int = 1,
-                         keep_tool_open: bool = False) -> list[dict[str, Any]]:
+                         pause: Callable[[float], Awaitable[Any]]) -> list[dict[str, Any]]:
     """Download what the Tool added to the project. Flow can list a save a few seconds late."""
     new: list[Any] = []
-    contents = page.read_contents if keep_tool_open else page.contents
     for attempt in range(_SAVE_POLLS):
-        new = [m for m in (await contents(project_id)).media if m.media_id not in known]
-        if len(new) >= expected or attempt == _SAVE_POLLS - 1:
+        new = [m for m in (await page.contents(project_id)).media if m.media_id not in known]
+        if new or attempt == _SAVE_POLLS - 1:
             break
         await pause(5.0)
     folder.mkdir(parents=True, exist_ok=True)

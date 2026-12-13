@@ -301,9 +301,13 @@ quotes and write each `'` as `'\''`.
     `--force`; a clash gets `-2` in its name.
   - **Nano Banana 3 template tools (measured 0 credits, 2026-12-12).** Prefer the dedicated
     commands: `flow layers` (Image Extract), `flow sticker` (Sticker Maker) and `flow svg` (SVG
-    Editor). They use your remix of the template if you have exactly one; otherwise they need
-    `--allow-remix` (ask first: Flow adds "Remix of …" to your tools; the result then has
-    `remix_created`). Each reports `credits_spent` and a `warning` if credits fell. With
+    Editor). They check the saved Flow API calls before reusing a single named remix. If the
+    check fails or the match is ambiguous, ask before passing `--allow-remix`. Opening Google's
+    template may add a copy. Check `remix_created` and `credits_spent` in the result. A credit
+    drop also appears in the error hint and `aistudio spend` if the command fails.
+    `flow layers` accepts PNG, JPEG, WebP or a Flow image media ID. Avoid concurrent saves in
+    the project during sticker and SVG exports. If gallery images are missing at `--timeout`,
+    check the reported counts and saved `scene.svg` before retrying. With
     `flow tool use`, their code calls `Flow.generate.imageLayers` / `svgLayers`, so each needs
     `--allow-remix --allow-spend` (ask the user first). Ids from `flow tool list --kind template`;
     these recipes worked live:
@@ -315,8 +319,8 @@ quotes and write each `'` as `'\''`.
     - SVG Editor (an image split into editable layers): `flow tool use <id> --allow-remix
       --allow-spend --step-timeout 240 -o <dir> 1 'Create a new image=<prompt>' Create
       'Save to gallery' --json`. "Create from prompt" matches 2 controls, so press `1`. Saves
-      one RGBA PNG per object layer, the background plate and the composite; text stays a live
-      text layer (only in the composite).
+      one layered image when supported. The flat fallback saves one RGBA PNG per object layer,
+      the background plate and the composite. Text appears only in the composite PNG.
     - Image Extract (layers of an existing image, edit or upscale one layer, export it as PNG):
       first run `flow tool use <id> --allow-remix --allow-spend` to see the controls (a fresh
       remix shows "Select from Flow" / "Upload file" / "Try sample"). Then e.g.

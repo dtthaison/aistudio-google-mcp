@@ -173,9 +173,17 @@ aistudio flow sticker "a red fox" --style die-cut -o fox.png   # Sticker Maker: 
 aistudio flow svg "a cycling poster with the word RIDE" -o poster   # SVG Editor: scene.svg + layer PNGs
 ```
 
-The last three drive Flow's Nano Banana 3 templates (measured 0 credits on 2026-12-12; each
-reports `credits_spent` and warns if credits fell). They use your remix of the template if you
-have one; otherwise pass `--allow-remix`, which adds "Remix of <name>" to your Flow tools.
+The last three drive Flow's Nano Banana 3 templates (measured 0 credits on 2026-12-12).
+They reuse a single matching tool after checking its saved Flow API calls. If the name or code
+is ambiguous, `--allow-remix` opens Google's template and may add a copy to your tools.
+Check `remix_created` in the JSON result. Each command logs its run in `aistudio spend` and
+reports a drop in credits even if the run fails.
+
+`flow layers` accepts a local PNG, JPEG or WebP file, or a Flow image media ID.
+Keep the project idle during sticker and SVG exports. The commands check for fresh images
+and refuse ambiguous results. SVG Editor can save one layered image or several flat PNGs.
+If the gallery is incomplete at `--timeout`, the error gives the counts and the location
+of the saved `scene.svg`.
 
 `aistudio <command> --help` lists every option; `--json` prints machine-readable output.
 

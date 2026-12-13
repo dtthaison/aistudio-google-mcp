@@ -29,6 +29,7 @@ USD = "usd_estimate"
 # Every command that can spend, and the unit its spend is counted in.
 SPENDING_COMMANDS: dict[str, str] = {
     "flow video": FLOW, "flow image": FLOW, "flow extend": FLOW, "flow edit": FLOW,
+    "flow layers": FLOW, "flow sticker": FLOW, "flow svg": FLOW,
     "flow character create": FLOW, "flow character body": FLOW, "flow character voice": FLOW,
     "flow tool use": FLOW, "flow storyboard": FLOW, "flow music generate": FLOW_MUSIC,
     "generate speech": USD, "generate image": USD, "generate music": USD, "transcribe": USD,
@@ -100,7 +101,8 @@ def build_entry(path: str, profile: str, params: dict[str, Any], result: dict[st
         return None
     result = result or {}
     if error_code is not None:
-        if error_code in NOTHING_SPENT:
+        # A local validation error (e.g. saving a result) can follow a measured charge.
+        if error_code in NOTHING_SPENT and not result.get("credits_spent"):
             return None
         status = "timeout" if error_code == "TIMEOUT" else "failed"
     elif not result:

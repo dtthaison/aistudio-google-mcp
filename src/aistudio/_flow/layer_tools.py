@@ -28,10 +28,15 @@ LAYER_STATE = r"""previous => {
 # the base64 plates (over 20 MB observed). Send the new SVG to Python only when it is ready.
 SVG_STATE = r"""baseline => {
   const key = Symbol.for('aistudio.svgEditor');
-  const busy = /^\s*(?:restoring editable layers|generating|creating|working)(?:[\s.…:]|$)/im
-    .test(document.body.innerText) ||
-    [...document.querySelectorAll('[role=progressbar], progress')]
-      .some(el => el.getClientRects().length > 0);
+  // The artwork can itself contain live text such as "WORKING TOGETHER".
+  const shown = el => !el.closest('svg') && el.getClientRects().length > 0;
+  const status = '[role=status], [aria-live], [role=toolbar], header, button, ' +
+    '[class*="status" i], [class*="progress" i], [class*="toolbar" i]';
+  const busy = [...document.querySelectorAll('[role=progressbar], progress, [aria-busy=true]')]
+    .some(shown) || [...document.querySelectorAll(':is(' + status + '), :is(' + status + ') *')]
+      .some(el => shown(el) && [...el.childNodes].some(node => node.nodeType === 3 &&
+        /^\s*(?:restoring editable layers|generating|creating|working)(?:[\s.…:]|$)/i
+          .test(node.textContent)));
   if (busy && !baseline) return {sizes: [], changed: []};
   const nodes = [...document.querySelectorAll('svg')];
   const markup = nodes.map(el => el.outerHTML);
@@ -40,7 +45,7 @@ SVG_STATE = r"""baseline => {
   return {sizes: markup.map(html => html.length), changed: markup.map(html => !previous.has(html))};
 }"""
 
-SERIALIZE_SVG = r"""index => {
+SERIALIZE_SVG = r"""async index => {
   const svg = document[Symbol.for('aistudio.svgEditor')].nodes[index].cloneNode(true);
   const xmlns = 'http://www.w3.org/2000/xmlns/';
   const xlink = 'http://www.w3.org/1999/xlink';
@@ -49,7 +54,11 @@ SERIALIZE_SVG = r"""index => {
       attr.namespaceURI === xlink || attr.name.startsWith('xlink:')))) {
     svg.setAttributeNS(xmlns, 'xmlns:xlink', xlink);
   }
-  return {xml: new XMLSerializer().serializeToString(svg),
+  // Use the same SDK capability check as the editor. A layered save produces one item,
+  // while Flow.save exports the individual plates plus the composite.
+  const sdk = await import('flow-sdk').catch(() => null);
+  const layered = typeof sdk?.Flow?.media?.saveLayeredSvg === 'function';
+  return {xml: new XMLSerializer().serializeToString(svg), layered,
           images: svg.querySelectorAll('image').length, texts: svg.querySelectorAll('text').length};
 }"""
 

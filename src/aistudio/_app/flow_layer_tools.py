@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import asyncio
+import re
+import time
 from collections.abc import AsyncIterator, Awaitable, Callable
 from contextlib import asynccontextmanager
 from dataclasses import dataclass
@@ -23,7 +25,7 @@ from aistudio._app.flow import (
     _project_id,
     _save_all,
 )
-from aistudio._app.flow_tools import _act_control, _credit_report, _saved_to_flow, _wait
+from aistudio._app.flow_tools import _act_control, _credit_report, _flow_calls, _wait
 from aistudio._browser.ui import open_browser
 from aistudio._flow.download import download_signed
 from aistudio._flow.layer_tools import (
@@ -36,14 +38,22 @@ from aistudio._flow.layer_tools import (
     largest_svg,
 )
 from aistudio._flow.page import PROJECT_URL, TOOL_URL, FlowPage
+from aistudio._flow.rows import FlowMedia, FlowTool
 from aistudio._flow.tool_use import Control, Step, ToolSession, free_path, resolve, safe_name
 from aistudio._media.save import check_folder, write_file
-from aistudio.exceptions import BrowserError, ValidationError
+from aistudio.exceptions import AIStudioError, BrowserError, ServerError, ValidationError
 from aistudio.paths import Profile
 
 _IMAGE_EXTRACT = ("619edd60-ed09-4302-a567-2acbd7a59006", "Image Extract")
 _SVG_EDITOR = ("73537abf-077c-4a0f-a2bc-780034e741db", "SVG Editor")
 _STICKER_MAKER = ("cd387165-4ec4-463b-a1e9-4ba87a1fc7f9", "Sticker Maker")
+_TEMPLATE_CALLS = {
+    "Image Extract": {"Flow.upload", "Flow.generate.imageLayers"},
+    "Sticker Maker": {"Flow.generate.image", "Flow.save"},
+    "SVG Editor": {"Flow.generate.svgLayers", "Flow.media.saveLayeredSvg", "Flow.save"},
+}
+_REMIX_HINT = ("pass --allow-remix to open Google's template, or use flow tool use "
+               "with a specific id")
 STICKER_STYLES = {
     "none": "No style",
     "die-cut": "Die-cut vinyl",
@@ -57,6 +67,32 @@ _SETTLE_S = 8.0
 T = TypeVar("T")
 
 
+async def _matches_template(page: Any, tool: FlowTool, name: str, *,
+                            template_id: str | None = None) -> bool:
+    # FlowTool has no remix-of id. Its version identifies saved code, not its origin.
+    # Reading Google's version would itself create a remix. Without --allow-remix, only
+    # accept the exact known API set and reject indirect accesses _flow_calls can't see.
+    if not tool.version_id:
+        return False
+    files = await page.tool_files(tool.id, tool.version_id)
+    calls = set(_flow_calls(files))
+    if not calls or any(call.startswith("Flow.generate.video") for call in calls):
+        return False
+    if calls == _TEMPLATE_CALLS[name] and not any(
+            re.search(r"\bFlow(?:\s+\.|\s*\?\.|\s*\[|\.\s+)", file.text) for file in files):
+        return True
+    # With permission, a redirect to an older copy may expose additional SDK calls.
+    # Trust those only if every source file matches the actual first-party template.
+    if template_id is None:
+        return False
+    original = next((t for t in await page.tools()
+                     if t.id == template_id and t.kind == "template"), None)
+    if not original or not original.version_id:
+        return False
+    source = await page.tool_files(original.id, original.version_id)
+    return sorted((f.path, f.text) for f in source) == sorted((f.path, f.text) for f in files)
+
+
 @dataclass
 class _TemplateRun:
     page: Any
@@ -64,7 +100,7 @@ class _TemplateRun:
     project: str
     tool_id: str
     name: str
-    owned_ids: set[str]
+    owned: dict[str, FlowTool]
     before: int | None = None
     after: int | None = None
     started: bool = False
@@ -76,19 +112,54 @@ class _TemplateRun:
         url = TOOL_URL.format(project=self.project, tool=self.tool_id)
         landed = await self.session.open(url, timeout_s=min(timeout_s, 60.0))
         actual_id = urlsplit(landed).path.rstrip("/").partition("/tool/")[2]
-        if self.tool_id in self.owned_ids:
+        if self.tool_id in self.owned:
+            if actual_id != self.tool_id:
+                raise BrowserError(f"Flow opened a different tool for {self.name}",
+                                   hint=_REMIX_HINT)
             self.remix_created = False
         elif actual_id and actual_id != self.tool_id:
+            # Opening the official template can redirect back to an existing edited remix.
+            existing = self.owned.get(actual_id)
+            if existing and not await _matches_template(self.page, existing, self.name,
+                                                         template_id=self.tool_id):
+                raise ValidationError(f"Flow redirected to an unverified remix {actual_id}",
+                                      hint="inspect its code with flow tool get or use "
+                                           "flow tool use with a specific id")
             self.tool_id = actual_id
-            self.remix_created = actual_id not in self.owned_ids
+            self.remix_created = existing is None
 
-    def credits(self) -> dict[str, Any]:
+    def report(self) -> dict[str, Any]:
         result: dict[str, Any] = _credit_report(self.before, self.after)
+        if self.remix_created is not None:
+            result["remix_created"] = self.remix_created
         spent = result["credits_spent"]
         if spent is not None and spent > 0:
             result["warning"] = (f"Flow credits fell by {spent} during {self.name}; "
                                  "this tool was measured at 0 credits")
         return result
+
+    @asynccontextmanager
+    async def track_credits(self) -> AsyncIterator[None]:
+        try:
+            yield
+        except Exception as exc:
+            if not self.started:
+                raise
+            self.after = await _credits_before(self.page)
+            report = self.report()
+            if "warning" not in report:
+                raise
+            warning = report["warning"]
+            if isinstance(exc, AIStudioError):
+                exc.hint = f"{exc.hint}. {warning}" if exc.hint else warning
+                exc.credits_spent = report["credits_spent"]
+                raise
+            error = ServerError(f"{type(exc).__name__}: {exc}", hint=warning)
+            error.credits_spent = report["credits_spent"]
+            raise error from exc
+        else:
+            if self.started:
+                self.after = await _credits_before(self.page)
 
 
 @asynccontextmanager
@@ -101,24 +172,23 @@ async def _template_run(profile: Profile, template: tuple[str, str], *, project:
     async with browser(profile, window="visible" if visible else "headless") as ui:
         page = page_factory(ui)
         project_id = await _open(page, profile, requested_project)
-        owned = [tool for tool in await page.tools() if tool.kind == "mine"]
+        owned = {tool.id: tool for tool in await page.tools() if tool.kind == "mine"}
         names = {name.casefold(), f"remix of {name}".casefold()}
-        matches = [tool for tool in owned if tool.name.casefold() in names]
-        if len(matches) != 1 and not allow_remix:
-            if matches:
-                raise ValidationError(f"several of your tools match {name!r}",
-                                      hint="pass --allow-remix to let Flow open the template's "
-                                           "remix, or use flow tool use with a specific id")
+        matches = [tool for tool in owned.values() if tool.name.casefold() in names]
+        if len(matches) == 1 and await _matches_template(page, matches[0], name):
+            tool_id = matches[0].id
+        elif allow_remix:
+            tool_id = template_id
+        elif matches:
+            reason = (f"several of your tools match {name!r}" if len(matches) > 1 else
+                      f"tool {matches[0].id} does not match the expected Flow calls for {name}")
+            raise ValidationError(reason, hint=_REMIX_HINT)
+        else:
             raise ValidationError(f"opening {name!r} would add \"Remix of {name}\" to your tools",
                                   hint="pass --allow-remix to accept that copy")
-        tool_id = matches[0].id if len(matches) == 1 else template_id
-        run = _TemplateRun(page, session_factory(ui), project_id, tool_id, name,
-                           {tool.id for tool in owned})
-        try:
+        run = _TemplateRun(page, session_factory(ui), project_id, tool_id, name, owned)
+        async with run.track_credits():
             yield run
-        finally:
-            if run.started:
-                run.after = await _credits_before(page)
 
 
 def _output_folder(out: Path, *, force: bool) -> None:
@@ -133,7 +203,8 @@ def _output_folder(out: Path, *, force: bool) -> None:
         check_folder(next(parent for parent in out.absolute().parents if parent.exists()))
 
 
-async def _wait_for_result(probe: Callable[[], Awaitable[T | None]], what: str, timeout_s: float,
+async def _wait_for_result(probe: Callable[[], Awaitable[T | None]], what: str | Callable[[], str],
+                           timeout_s: float,
                            pause: Callable[[float], Awaitable[Any]]) -> T:
     async def poll() -> T | None:
         remaining = timeout_s
@@ -150,6 +221,8 @@ async def _wait_for_result(probe: Callable[[], Awaitable[T | None]], what: str, 
     except asyncio.TimeoutError:
         result = None
     if result is None:
+        if callable(what):
+            what = what()
         raise BrowserError(f"waited {timeout_s:g} s for {what}",
                            hint="raise --timeout if the tool is still working")
     return result
@@ -165,6 +238,17 @@ def _media_id(source: Path) -> str:
         raise ValidationError(f"{source} is not a file",
                               hint="pass a local image or a Flow image media id (UUID)")
     return media_id
+
+
+def _check_layer_input(source: Path) -> None:
+    try:
+        with source.open("rb") as stream:
+            header = stream.read(12)
+    except OSError as exc:
+        raise ValidationError(f"cannot read {source}: {exc}") from exc
+    if not (header.startswith((b"\x89PNG\r\n\x1a\n", b"\xff\xd8\xff"))
+            or (header[:4] == b"RIFF" and header[8:12] == b"WEBP")):
+        raise ValidationError(f"{source} is not a PNG, JPEG or WebP image")
 
 
 async def _download_input(run: _TemplateRun, media_id: str, folder: Path,
@@ -235,6 +319,8 @@ async def flow_layers(profile: Profile, image: str | Path, out: Path, *,
     source, out = Path(image).expanduser(), out.expanduser()
     media_id = None if source.is_file() else _media_id(source)
     _output_folder(out, force=force)
+    if media_id is None:
+        _check_layer_input(source)
     async with _template_run(profile, _IMAGE_EXTRACT, project=project, allow_remix=allow_remix,
                              visible=visible, browser=browser, page_factory=page_factory,
                              session_factory=session_factory) as run:
@@ -243,12 +329,11 @@ async def flow_layers(profile: Profile, image: str | Path, out: Path, *,
         else:
             with TemporaryDirectory(prefix="aistudio-layers-") as temp:
                 image_path = await _download_input(run, media_id, Path(temp), downloader)
+                _check_layer_input(image_path)
                 layers = await _split(run, image_path, timeout_s, pause)
-    result = {"tool_id": run.tool_id, "project": run.project, "source": media_id or str(source),
-              "layers": _write_layers(layers, out, force), **run.credits()}
-    if run.remix_created is not None:
-        result["remix_created"] = run.remix_created
-    return result
+        saved = _write_layers(layers, out, force)
+    return {"tool_id": run.tool_id, "project": run.project, "source": media_id or str(source),
+            "layers": saved, **run.report()}
 
 
 async def _press(session: Any, label: str, timeout_s: float) -> None:
@@ -262,9 +347,41 @@ async def _save_gallery(run: _TemplateRun, button: str, out: Path, timeout_s: fl
     await _wait(run.session, Step(button, None, wait="control"), timeout_s, pause,
                 timeout_option="--timeout")
     known = {media.media_id for media in (await run.page.read_contents(run.project)).media}
-    await _press(run.session, button, timeout_s)
-    return await _saved_to_flow(run.page, run.project, known, out, downloader, pause,
-                                expected=expected, keep_tool_open=True)
+    control = resolve(await run.session.controls(), button)
+    started = int(time.time())  # Flow records the creation time in whole epoch seconds
+    await _act_control(run.session, control, None, min(_SETTLE_S, timeout_s))
+
+    # A late project listing can include earlier jobs. Require a complete set of fresh
+    # images on two polls, and never choose between competing ids, even across snapshots.
+    seen: set[str] = set()
+
+    def progress() -> str:
+        return f"{run.name} gallery images (expected {expected}, received {len(seen)})"
+
+    async def images() -> list[FlowMedia] | None:
+        contents = await run.page.read_contents(run.project)
+        fresh = {m.media_id: m for m in contents.media
+                 if m.media_id not in known and m.created is not None and m.created >= started
+                 and m.status in (None, 3) and _media_kind(m) == "image"}
+        stable = seen == fresh.keys()
+        seen.update(fresh)
+        if len(seen) > expected:
+            raise BrowserError(f"ambiguous {progress()}: {', '.join(sorted(seen))}",
+                               hint="check the project's gallery in Flow before retrying")
+        if not stable or len(fresh) != expected:
+            return None
+        found = []
+        for media_id, listed in fresh.items():
+            item = await run.page.media_details(media_id) or listed
+            if _media_kind(item) != "image" or not item.image_url:
+                return None
+            found.append(item)
+        return found
+
+    media = await _wait_for_result(images, progress, timeout_s, pause)
+    files, _ = await _save_all("image", media, out=out, overwrite=False, downloader=downloader,
+                               stamp=datetime.now(), project_url=PROJECT_URL.format(id=run.project))
+    return files
 
 
 def _sticker_prompt(controls: list[Control]) -> Control:
@@ -309,18 +426,15 @@ async def flow_sticker(profile: Profile, subject: str, out: Path, *, style: str 
         await _press(session, "Generate", timeout_s)
         with TemporaryDirectory(prefix="aistudio-sticker-") as temp:
             saved = await _save_gallery(run, "Export", Path(temp), timeout_s, downloader, pause)
-            if len(saved) != 1:
-                raise BrowserError(f"Sticker Maker export added {len(saved)} files (expected one)",
-                                   hint="check the project's gallery in Flow")
             data = Path(saved[0]["path"]).read_bytes()
         try:
             width, height = image_size(data, "image/png")
         except ValueError as exc:
             raise BrowserError("Sticker Maker did not export a PNG",
                                hint=f"check Flow media {saved[0]['media_id']}") from exc
-    path = write_file(out, data, overwrite=force)
+        path = write_file(out, data, overwrite=force)
     return {"path": str(path), "media_id": saved[0]["media_id"], "width": width, "height": height,
-            **run.credits()}
+            **run.report()}
 
 
 async def _create_svg(run: _TemplateRun, prompt: str, timeout_s: float,
@@ -368,12 +482,15 @@ async def flow_svg(profile: Profile, prompt: str, out: Path, *, project: str | N
         xml = scene["xml"].encode("utf-8")
         out.mkdir(parents=True, exist_ok=True)
         path = write_file(out / "scene.svg", xml, overwrite=force)
-        saved = await _save_gallery(run, "Save to gallery", out, timeout_s, downloader, pause,
-                                    expected=scene["images"] + 1)
-        if not saved:
-            raise BrowserError("SVG Editor added no gallery images",
-                               hint=f"the SVG is at {path}; check the project's gallery in Flow")
+        expected = 1 if scene.get("layered") else scene["images"] + 1
+        try:
+            saved = await _save_gallery(run, "Save to gallery", out, timeout_s, downloader, pause,
+                                        expected=expected)
+        except AIStudioError as exc:
+            exc.hint = f"the SVG is at {path}" + (f". {exc.hint}" if exc.hint else "")
+            raise
     return {"svg": {"path": str(path), "bytes": len(xml), "images": scene["images"],
                     "texts": scene["texts"]},
             "saved": [{"media_id": item["media_id"], "path": item["path"]} for item in saved],
-            **run.credits()}
+            "gallery_expected": expected, "gallery_received": len(saved),
+            **run.report()}

@@ -67,7 +67,9 @@ def _spend_logged(func: F) -> F:
         except (click.exceptions.Exit, click.ClickException, click.Abort):
             raise
         except BaseException as exc:
-            _record_spend(None, _error_code(exc))
+            spent = exc.credits_spent if isinstance(exc, AIStudioError) else None
+            _record_spend({"credits_spent": spent} if spent is not None else None,
+                          _error_code(exc))
             raise
         _record_spend(ctx.meta.get(RESULT_KEY) if ctx else None, None)
         return out

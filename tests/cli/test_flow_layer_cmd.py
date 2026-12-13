@@ -1,9 +1,19 @@
 import json
+from functools import partial
 
 import pytest
 from click.testing import CliRunner
 
+from aistudio._app import spend
+from aistudio._app.flow_layer_tools import flow_layers, flow_sticker, flow_svg
 from aistudio.cli.main import cli
+from tests.unit.test_app_flow_layer_tools import (
+    LAYERS,
+    gallery_harness,
+    gallery_image,
+    harness,
+    png,
+)
 
 PID = "72df29b1-e119-4741-ad44-ba18bc1ad34a"
 
@@ -64,31 +74,53 @@ def test_layers_passes_its_options(logged_in_profile, monkeypatch, tmp_path):
 
 
 def test_sticker_passes_the_style(logged_in_profile, monkeypatch, tmp_path):
-    logged_in_profile()
-    calls = []
+    profile = logged_in_profile()
     out = tmp_path / "s.png"
-    result = {"path": str(out), "media_id": "m1", "width": 1024, "height": 1024,
-              "credits_before": 100, "credits_after": 100, "credits_spent": 0,
-              "remix_created": True}
-    monkeypatch.setattr("aistudio.cli.flow_cmd.flow_sticker", fake(result, calls))
+    kw, made = gallery_harness([[], [gallery_image("m1")]], credits=(100, 96))
+    monkeypatch.setattr("aistudio.cli.flow_cmd.flow_sticker", partial(flow_sticker, **kw))
     res = CliRunner().invoke(cli, ["flow", "sticker", "a cat", "-o", str(out), "--style",
-                                   "die-cut", "--allow-remix"])
+                                   "die-cut", "--allow-remix", "--project", PID])
     assert res.exit_code == 0, res.output
-    assert calls == [(("a cat", out), {"style": "die-cut", "project": None, "allow_remix": True,
-                                       "force": False, "visible": False, "timeout_s": 240.0})]
+    assert ("act", 3, None) in made["session"].calls
     assert "1024x1024" in res.stdout and "remix" in res.output
+    (entry,) = spend.read_entries(profile)
+    assert entry["command"] == "flow sticker" and entry["credits_spent"] == 4
 
 
 def test_svg_prints_the_scene_and_gallery(logged_in_profile, monkeypatch, tmp_path):
-    logged_in_profile()
-    result = {"svg": {"path": str(tmp_path / "scene.svg"), "bytes": 5000, "images": 3,
-                      "texts": 2},
-              "saved": [{"media_id": "m1", "path": str(tmp_path / "a.png")}],
-              "credits_before": None, "credits_after": None, "credits_spent": None}
-    monkeypatch.setattr("aistudio.cli.flow_cmd.flow_svg", fake(result, []))
-    res = CliRunner().invoke(cli, ["flow", "svg", "a poster", "-o", str(tmp_path)])
+    profile = logged_in_profile()
+    kw, _ = gallery_harness([[], [gallery_image("m1")]], svg=True, layered=True)
+    monkeypatch.setattr("aistudio.cli.flow_cmd.flow_svg", partial(flow_svg, **kw))
+    res = CliRunner().invoke(cli, ["flow", "svg", "a poster", "-o", str(tmp_path / "scene"),
+                                   "--allow-remix", "--project", PID])
     assert res.exit_code == 0, res.output
-    assert "3 images" in res.stdout and "m1" in res.stdout
+    assert "3 images" in res.stdout and "m1" in res.stdout and "remix" in res.output
+    (entry,) = spend.read_entries(profile)
+    assert entry["command"] == "flow svg" and entry["credits_spent"] == 0
+
+
+@pytest.mark.parametrize("timeout", [False, True])
+def test_layers_records_measured_spend_even_on_failure(logged_in_profile, monkeypatch, tmp_path,
+                                                       timeout):
+    logged_in_profile()
+    image = tmp_path / "cat.png"
+    image.write_bytes(png(8, 8))
+    states = [{"ids": [], "layers": []}] * 40 if timeout else [{"ids": []}, {"layers": LAYERS}]
+    kw, _ = harness(credits=(100, 96), states=states)
+    monkeypatch.setattr("aistudio.cli.flow_cmd.flow_layers", partial(flow_layers, **kw))
+    run = CliRunner().invoke(cli, ["flow", "layers", str(image), "-o", str(tmp_path / "out"),
+                                   "--project", PID, "--timeout", "30", "--json"])
+    assert run.exit_code == int(timeout), run.output
+    result = json.loads(run.stdout)
+    if timeout:
+        assert "credits fell by 4" in result["hint"] and "--timeout" in result["hint"]
+    else:
+        assert result["credits_spent"] == 4
+    report = CliRunner().invoke(cli, ["spend", "--json"])
+    assert report.exit_code == 0, report.output
+    (entry,) = json.loads(report.stdout)["entries"]
+    assert entry["command"] == "flow layers" and entry["credits_spent"] == 4
+    assert entry["status"] == ("failed" if timeout else "done")
 
 
 def test_an_existing_sticker_is_kept_without_force(logged_in_profile, tmp_path):

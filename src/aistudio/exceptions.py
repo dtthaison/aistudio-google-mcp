@@ -18,6 +18,7 @@ _DRIVE_HINT = ('open https://aistudio.google.com/library in this account and pre
 class AIStudioError(Exception):
     code = "ERROR"
     default_retriable = False
+    credits_spent: int | None = None  # measured charge on a failed run, for the spend log
 
     def __init__(
         self, message: str, *, hint: str | None = None, retriable: bool | None = None

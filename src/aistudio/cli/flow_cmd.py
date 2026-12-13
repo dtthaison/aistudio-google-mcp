@@ -1131,8 +1131,8 @@ def _template_options(func: Any) -> Any:
     for option in reversed((
         click.option("--force", is_flag=True, help="Overwrite existing output files."),
         click.option("--allow-remix", is_flag=True,
-                     help="Accept that opening Flow's template adds a remix of it to your tools "
-                          "(not needed once you have one)."),
+                     help="Allow opening Google's template, which may add a remix to your tools "
+                          "if no single verified copy is available."),
         click.option("--project", help="Flow project id or link (default: the 'aistudio' "
                                        "project)."),
         click.option("--visible", is_flag=True, help="Show the browser window."),
@@ -1164,7 +1164,7 @@ def layers_cmd(state: CliState, image: str, out: Path, timeout: int, force: bool
                allow_remix: bool, project: str | None, visible: bool, json_output: bool) -> None:
     """Split IMAGE into depth layers with Flow's Image Extract tool (measured 0 credits).
 
-    IMAGE is a local PNG or JPEG, or the media id of an image in the Flow project. Each layer
+    IMAGE is a local PNG, JPEG or WebP, or the media id of an image in the Flow project. Each layer
     is saved into --out as NN-name.png.
     """
     state.require_browser()
@@ -1236,6 +1236,7 @@ def svg_cmd(state: CliState, prompt: str, out: Path, timeout: int, force: bool,
         svg = data["svg"]
         stdout.print(f"{svg['path']}  ({svg['bytes']} bytes, {svg['images']} images, "
                      f"{svg['texts']} texts)", markup=False)
+        stdout.print(f"Gallery images: {data['gallery_received']} of {data['gallery_expected']}")
         for item in data["saved"]:
             stdout.print(f"{item['path']}  (Flow media {item['media_id']})", markup=False)
         _render_template_credits(data)
