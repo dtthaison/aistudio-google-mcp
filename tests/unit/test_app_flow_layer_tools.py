@@ -463,3 +463,30 @@ async def test_an_empty_gallery_times_out_and_keeps_the_svg(logged_in_profile, t
     assert sum(made["paused"]) == 31 and not made["downloads"]
     assert (out / "scene.svg").read_text() == "<svg/>"
     assert "scene.svg" in err.value.hint and "credits fell by 4" in err.value.hint
+
+
+async def test_sticker_prompt_retries_when_the_box_is_replaced():
+    from aistudio._app.flow_layer_tools import _set_prompt
+
+    class Session:
+        def __init__(self):
+            self.tries = 0
+
+        async def controls(self):
+            return [Control(20, "text", "Describe your sticker")]
+
+        async def act(self, control, value):
+            self.tries += 1
+            if self.tries == 1:
+                raise ValidationError("could not set control 19: Error: control is gone")
+            return value
+
+        async def settle(self, *, timeout_s=30.0, quiet_s=1.2):
+            pass
+
+    async def pause(_s):
+        pass
+
+    session = Session()
+    await _set_prompt(session, [Control(19, "text", "Describe your sticker")], "panda", 1.0, pause)
+    assert session.tries == 2

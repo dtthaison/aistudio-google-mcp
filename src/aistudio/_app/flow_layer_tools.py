@@ -422,6 +422,21 @@ def _sticker_prompt(controls: list[Control]) -> Control:
     return resolve(texts, "prompt")
 
 
+async def _set_prompt(session: Any, controls: list[Control], subject: str, settle_s: float,
+                      pause: Callable[[float], Awaitable[Any]]) -> None:
+    # live: right after "Write a Prompt" the tool can re-render, replacing the box that was
+    # just listed ("control is gone"); read the controls again and retry
+    for attempt in range(3):
+        try:
+            await _act_control(session, _sticker_prompt(controls), subject, settle_s)
+            return
+        except ValidationError as exc:
+            if "control is gone" not in str(exc) or attempt == 2:
+                raise
+        await pause(1.0)
+        controls = await session.controls()
+
+
 async def flow_sticker(profile: Profile, subject: str, out: Path, *, style: str = "none",
                        project: str | None = None, allow_remix: bool = False, force: bool = False,
                        visible: bool = False, timeout_s: float = 240.0,
@@ -452,7 +467,7 @@ async def flow_sticker(profile: Profile, subject: str, out: Path, *, style: str 
         if quickstart is not None:
             await _act_control(session, quickstart, None, min(_SETTLE_S, timeout_s))
             controls = await session.controls()
-        await _act_control(session, _sticker_prompt(controls), subject, min(_SETTLE_S, timeout_s))
+        await _set_prompt(session, controls, subject, min(_SETTLE_S, timeout_s), pause)
         await _press(session, STICKER_STYLES[style], timeout_s)
         await _press(session, "Generate", timeout_s)
         with TemporaryDirectory(prefix="aistudio-sticker-") as temp:
