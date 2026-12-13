@@ -94,6 +94,7 @@ tracks your working copy. `uv tool uninstall aistudio-py` removes it; your sessi
 | Google Flow Music | `flow music` (make a song on flowmusic.app) | 5 Flow Music credits a song, only with `--max-credits` |
 | Google Flow | `flow tool list/get/export`, `flow tool use` | free (a tool that calls `Flow.generate` needs `--allow-spend`) |
 | Google Flow | `flow tool create/edit` | no credits; a daily limit on tool builds |
+| Google Flow | `flow layers`, `flow sticker`, `flow svg` (Nano Banana 3 templates) | measured 0 credits |
 | Spend log | `spend` | free (reads a local file) |
 | Balances | `usage [--no-flow] [--no-colab]` (every account's Flow credits and Colab compute units) | free (opens each logged-in profile's browser one after another for Flow; never opens a Colab sign-in) |
 | Accounts | `login`, `auth check/logout`, `profile create/list/switch/delete` | free |
@@ -167,7 +168,24 @@ aistudio flow tool use <id-prefix>              # the tool's controls, numbered
 aistudio flow tool use <id-prefix> "Upload File=bear.png" "Chart Width=40" PNG Markdown -o out   # run it, save its files
 aistudio flow tool use <id-prefix> "Export Video" --drop clip.mp4 --step-timeout 300 -o out   # drag-and-drop tools; Flow.save results are downloaded too
 aistudio flow tool use <id-prefix> "Upload photo=shoe.png" "Write the brief" "@Generate images" "Generate images" "?4 / 4" --allow-spend --step-timeout 900 -o out   # @LABEL / ?TEXT wait for slow AI steps
+aistudio flow layers photo.png -o layers         # Image Extract: one PNG per depth layer
+aistudio flow sticker "a red fox" --style die-cut -o fox.png   # Sticker Maker: transparent PNG
+aistudio flow svg "a cycling poster with the word RIDE" -o poster   # SVG Editor: scene.svg + layer PNGs
 ```
+
+The last three drive Flow's Nano Banana 3 templates (measured 0 credits on 2026-12-12).
+They reuse a single matching tool after checking its saved Flow API calls. If the name or code
+is ambiguous, `--allow-remix` opens Google's template and may add a copy to your tools.
+`flow svg` needs a browser with room to spare: the SVG Editor reloads every scene it saved
+before (20-50 MB each), and on a 6 GB remote browser that ran out of memory after a few runs.
+Check `remix_created` in the JSON result. Each command logs its run in `aistudio spend` and
+reports a drop in credits even if the run fails.
+
+`flow layers` accepts a local PNG, JPEG or WebP file, or a Flow image media ID.
+Keep the project idle during sticker and SVG exports. The commands check for fresh images
+and refuse ambiguous results. SVG Editor can save one layered image or several flat PNGs.
+If the gallery is incomplete at `--timeout`, the error gives the counts and the location
+of the saved `scene.svg`.
 
 `aistudio <command> --help` lists every option; `--json` prints machine-readable output.
 

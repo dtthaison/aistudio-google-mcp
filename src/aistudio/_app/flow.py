@@ -813,6 +813,23 @@ async def flow_media(profile: Profile, *, project: str | None = None, kind: str 
     return {"media": items, "count": len(items), "project": project_id}
 
 
+async def _listed_media(page: Any, project_id: str, media_id: str) -> Any:
+    contents = await page.contents(project_id)
+    listed = next((m for m in contents.media if m.media_id == media_id), None)
+    if listed is None:
+        raise NotFoundError(f"no media {media_id} in this Flow project",
+                            hint='see "aistudio flow media"')
+    return listed
+
+
+async def _original_media(page: Any, listed: Any, kind: str) -> Any:
+    found = await page.media_details(listed.media_id) or listed  # the list has no links
+    if not (found.video_url if kind == "video" else found.image_url):
+        raise ValidationError(f"media {listed.media_id} has no download yet (still running or "
+                              "failed)", hint="check it in Flow, then retry")
+    return found
+
+
 async def flow_download(profile: Profile, media_id: str, *, project: str | None = None,
                         out: Path | None = None, overwrite: bool = False, visible: bool = False,
                         upscale: str | None = None, max_credits: int | None = None,
@@ -826,11 +843,7 @@ async def flow_download(profile: Profile, media_id: str, *, project: str | None 
     async with browser(profile, window="visible" if visible else "minimized") as ui:
         page = page_factory(ui)
         project_id = await _open(page, profile, project_id)
-        contents = await page.contents(project_id)
-        listed = next((m for m in contents.media if m.media_id == media_id), None)
-        if listed is None:
-            raise NotFoundError(f"no media {media_id} in this Flow project",
-                                hint='see "aistudio flow media"')
+        listed = await _listed_media(page, project_id, media_id)
         kind = _media_kind(listed)
         if kind == "audio":
             raise ValidationError(f"media {media_id} is a voice sample (audio); aistudio "
@@ -847,10 +860,7 @@ async def flow_download(profile: Profile, media_id: str, *, project: str | None 
             return {"status": "done", "files": files, "project": project_id,
                     "credits_spent": spent, "credits_left": left,
                     **({"warnings": warnings} if warnings else {})}
-        found = await page.media_details(media_id) or listed  # the list has no links
-    if not (found.video_url if kind == "video" else found.image_url):
-        raise ValidationError(f"media {media_id} has no download yet (still running or failed)",
-                              hint="check it in Flow, then retry")
+        found = await _original_media(page, listed, kind)
     files, warnings = await _save_all(kind, [found], out=out, overwrite=overwrite,
                                       downloader=downloader, stamp=now(),
                                       project_url=PROJECT_URL.format(id=project_id))

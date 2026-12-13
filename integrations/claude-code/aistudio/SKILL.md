@@ -96,6 +96,9 @@ quotes and write each `'` as `'\''`.
 | Flow Tools: list, read, save the code (free) | `aistudio flow tool list [--kind mine\|template\|community] [--search TEXT] --json`, `aistudio flow tool get <id> --json`, `aistudio flow tool export <id> <empty folder> --json` |
 | Build or change a Flow Tool (no credits; a daily limit on builds) | `aistudio flow tool create --prompt-file <file> --json`, `aistudio flow tool edit <id> --prompt-file <file> --json` |
 | Use a Flow Tool: list its controls, then run steps and save what it downloads (free unless its code calls `Flow.generate`) | `aistudio flow tool use <id> --json` lists `controls` (n, kind, label, value, min/max); `aistudio flow tool use <id> '<N or label>=<value>' '<N or label>' … -o <folder> --json` runs them in order: `=VALUE` sets a box, slider, checkbox or file upload (a local path), no value presses a button, `'@<label>'` waits until that control is there and enabled, `'?<text>'` waits until the tool's screen shows the text (each up to `--step-timeout` seconds). The result has `steps`, `files` (saved downloads) and `text` (the tool's screen) |
+| Split an image into depth layers (Flow's Image Extract; measured 0 credits) | `aistudio flow layers <image.png or Flow media id> -o <empty folder> --json`: one `NN-name.png` per layer; the result lists `layers` (name, index, width, height, path) and `credits_spent` |
+| Make a transparent PNG sticker (Flow's Sticker Maker; measured 0 credits) | `aistudio flow sticker '<subject>' -o sticker.png [--style none\|die-cut\|risograph\|woven-patch\|polymer-clay\|emblem] --json`; Flow also keeps it in the project (`media_id`) |
+| Make an editable SVG scene (Flow's SVG Editor; measured 0 credits) | `aistudio flow svg '<prompt>' -o <empty folder> --json`: `scene.svg` (image plates and live text) plus the PNGs it saves to the gallery (`saved`). The editor first reloads every scene it saved before; on a small remote browser that can run out of memory ("could not read the tool's screen"): say so rather than retrying in a loop |
 
 - `models list --json` gives each model `starred`: `true`/`false`, or `null` when the stars could
   not be read. Say "unknown", not "not starred".
@@ -296,9 +299,18 @@ quotes and write each `'` as `'\''`.
     quote for a Tool, so ask the user first; the result then has `credits_spent`. A template needs
     `--allow-remix` (ask first: opening it adds a remix). Saved files never overwrite without
     `--force`; a clash gets `-2` in its name.
-  - **Nano Banana 3 template tools (measured 0 credits, 2026-12-12).** Their code calls
-    `Flow.generate.imageLayers` / `svgLayers`, so each needs `--allow-remix --allow-spend` (ask the
-    user first). Ids from `flow tool list --kind template`; these recipes worked live:
+  - **Nano Banana 3 template tools (measured 0 credits, 2026-12-12).** Prefer the dedicated
+    commands: `flow layers` (Image Extract), `flow sticker` (Sticker Maker) and `flow svg` (SVG
+    Editor). They check the saved Flow API calls before reusing a single named remix. If the
+    check fails or the match is ambiguous, ask before passing `--allow-remix`. Opening Google's
+    template may add a copy. Check `remix_created` and `credits_spent` in the result. A credit
+    drop also appears in the error hint and `aistudio spend` if the command fails.
+    `flow layers` accepts PNG, JPEG, WebP or a Flow image media ID. Avoid concurrent saves in
+    the project during sticker and SVG exports. If gallery images are missing at `--timeout`,
+    check the reported counts and saved `scene.svg` before retrying. With
+    `flow tool use`, their code calls `Flow.generate.imageLayers` / `svgLayers`, so each needs
+    `--allow-remix --allow-spend` (ask the user first). Ids from `flow tool list --kind template`;
+    these recipes worked live:
     - Sticker Maker (transparent PNG sticker; opens behind a quickstart dialog, press
       "Write a Prompt" first): `flow tool use <id> --allow-remix --allow-spend --step-timeout 240
       -o <dir> 'Write a Prompt' '3=<subject>' 'Die-cut vinyl' Generate '@Export' Export --json`
@@ -307,8 +319,8 @@ quotes and write each `'` as `'\''`.
     - SVG Editor (an image split into editable layers): `flow tool use <id> --allow-remix
       --allow-spend --step-timeout 240 -o <dir> 1 'Create a new image=<prompt>' Create
       'Save to gallery' --json`. "Create from prompt" matches 2 controls, so press `1`. Saves
-      one RGBA PNG per object layer, the background plate and the composite; text stays a live
-      text layer (only in the composite).
+      one layered image when supported. The flat fallback saves one RGBA PNG per object layer,
+      the background plate and the composite. Text appears only in the composite PNG.
     - Image Extract (layers of an existing image, edit or upscale one layer, export it as PNG):
       first run `flow tool use <id> --allow-remix --allow-spend` to see the controls (a fresh
       remix shows "Select from Flow" / "Upload file" / "Try sample"). Then e.g.

@@ -193,6 +193,6 @@ def test_every_spending_command_is_a_real_command(path):
 def test_the_list_covers_the_paid_commands():
     assert {"flow video", "flow image", "flow extend", "flow edit", "flow music generate",
             "flow storyboard", "flow character create", "flow character body",
-            "flow character voice",
+            "flow character voice", "flow layers", "flow sticker", "flow svg",
             "flow tool use", "generate speech", "generate image", "generate music",
             "transcribe", "app create", "app prompt"} == set(spend.SPENDING_COMMANDS)

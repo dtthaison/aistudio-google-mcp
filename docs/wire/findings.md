@@ -1635,3 +1635,43 @@ made-up bodies of the same shape (`prompt_wire` in `tests/conftest.py`).
   Sticker Maker opens behind a quickstart dialog ("Import Images" / "Write a Prompt"): press one
   of them first. Slow AI steps (Image Extract's "Apply prompt edit", "Upscale and enhance") keep
   running after the step returns; wait with `@LABEL` or `?TEXT` before exporting.
+- **What `flow layers`, `flow sticker` and `flow svg` rely on (from the same live session).**
+  Image Extract lists its layers as `.fl-layer-row` rows (`data-id`, `data-idx`) whose thumbnail
+  `img` holds the full layer as a base64 PNG or JPEG data URL, named by its `alt`; while it
+  splits, an `img.fl-slicing-img` shows and the screen says "splitting" / "being layered".
+  SVG Editor draws the scene as one large inline `<svg>` (base64 image plates over 20 MB were
+  seen, and `<text>` stays live text); the UI's icon SVGs are under 2000 characters, so the
+  largest changed `<svg>` is the scene. "Save to gallery" adds one image per layer plus the
+  plate and the composite to the project. Sticker Maker's "Export" saves one RGBA PNG to the
+  project. Opening a template the user has no remix of redirects to a new `/tool/<id>` for
+  "Remix of <name>"; the commands reuse a single existing remix and need `--allow-remix`
+  otherwise; opening the template again redirects to that same remix (no second copy).
+  Image Extract splits a picture as soon as it is set on its first "Layers" file input (it is
+  uploaded with `Flow.upload(..., isHidden: true)`, no rights question shown) and replaces the
+  previous scene; the split took ~40 s and scales the long edge to at most 1200 px (`maxEdge =
+  1200` in its code; a 352x2928 source gave 182x1449 layers). SVG Editor's gallery save uses
+  `Flow.media.saveLayeredSvg()` when Flow has it and falls back to flat PNGs via `Flow.save()`;
+  it has no `.svg` download, so the CLI serialises the canvas `<svg>` itself (live 2026-12-13:
+  a 22 MB `scene.svg`, 4 image plates + the title as live `<text>`, renders on its own in
+  Chrome; that save added one image to the project). An editor that kept its last scene shows
+  the prompt box without the "Create from prompt" start screen. Image Extract keeps its hidden
+  `img.fl-slicing-img` in the DOM after a split, so only a shown one means it is busy. Sticker
+  Maker loads `mediabunny` from cdn.jsdelivr.net: where that host does not resolve (seen for a
+  few minutes from a Vietnamese ISP, whose resolvers answer `jsdelivr.net` with 1.2.3.4), Flow
+  shows "Failed to load external package" and the tool never starts; it worked again once DNS
+  did. `flow sticker --style die-cut` then gave an RGBA 1024x1024 PNG with the Gemini sparkle
+  mark in a corner and no visible white die-cut border (0 credits). Credits stayed the
+  same across all three (0 credits).
+- **SVG Editor restores every saved scene, and that can run a small browser out of memory
+  (live 2026-12-13).** On opening, the editor shows "Restoring editable layers..." for 20-160 s
+  and puts its earlier scenes back into the page, as separate `<svg>` elements of 20-50 MB
+  each (22 `<svg>` after four runs, three of them 32-48 MB). Reading their `outerHTML` while
+  it restores took 26-93 s per call, so the CLI compares element counts, `<image>` href
+  lengths and `<text>` instead, and serialises only the new scene once. Typing before the
+  restore ends made the old scene look like the new one (a "NIGHT" prompt returned the
+  earlier "RIDE" scene), so the CLI waits for the restore to finish first. On a ShardX VPS
+  whose launcher service has `MemoryMax=6G` shared by every profile, the editor tab
+  (about 1 GB anonymous plus 0.5 GB shared memory) was killed by the kernel's cgroup
+  out-of-memory killer during the restore three times in a row; the CLI then reports "could
+  not read the tool's screen". Each run adds one more saved scene, so it gets worse with use.
+  Sticker Maker and Image Extract were not affected.
