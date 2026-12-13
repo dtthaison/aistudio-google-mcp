@@ -476,6 +476,9 @@ async def flow_sticker(profile: Profile, subject: str, out: Path, *, style: str 
             controls = await session.controls()
         await _set_prompt(session, controls, subject, min(_SETTLE_S, timeout_s), pause)
         await _press(session, STICKER_STYLES[style], timeout_s)
+        # live: Generate stays disabled for a moment after the prompt and style are set
+        await _wait(session, Step("Generate", None, wait="control"), min(60.0, timeout_s), pause,
+                    timeout_option="--timeout")
         await _press(session, "Generate", timeout_s)
         with TemporaryDirectory(prefix="aistudio-sticker-") as temp:
             saved = await _save_gallery(run, "Export", Path(temp), timeout_s, downloader, pause)
