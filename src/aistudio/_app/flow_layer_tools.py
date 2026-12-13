@@ -519,6 +519,20 @@ async def _create_svg(run: _TemplateRun, prompt: str, timeout_s: float,
     start = next((c for c in controls if c.label == "Create from prompt"), None)
     if start is not None:
         await _act_control(session, start, None, settle_s)
+    # live: the editor reloads its last scene after opening ("Restoring editable layers...");
+    # a baseline taken before that scene is back would take the old scene for the new one
+    quiet: dict[str, int] = {"polls": 0, "size": -1}
+
+    async def restored() -> bool | None:
+        state = await session.evaluate(SVG_STATE, True)
+        index = largest_svg(state["sizes"])
+        size = -1 if index is None else int(state["sizes"][index])
+        steady = not state.get("busy") and size == quiet["size"]
+        quiet.update(polls=quiet["polls"] + 1 if steady else 0, size=size)
+        return True if quiet["polls"] >= 2 else None
+
+    await _wait_for_result(restored, "SVG Editor to restore its last scene",
+                           min(90.0, timeout_s), pause)
     text_controls = [c for c in await session.controls() if c.kind == "text"]
     await _act_control(session, resolve(text_controls, "Create a new image"), prompt, settle_s)
     await session.evaluate(SVG_STATE, True)
@@ -527,7 +541,7 @@ async def _create_svg(run: _TemplateRun, prompt: str, timeout_s: float,
     async def canvas() -> dict[str, Any] | None:
         state = await session.evaluate(SVG_STATE, False)
         index = largest_svg(state["sizes"])
-        if index is None or not state["changed"][index]:
+        if state.get("busy") or index is None or not state["changed"][index]:
             return None
         return await session.evaluate(SERIALIZE_SVG, index)
 

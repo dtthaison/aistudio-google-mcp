@@ -28,21 +28,25 @@ LAYER_STATE = r"""previous => {
 # the base64 plates (over 20 MB observed). Send the new SVG to Python only when it is ready.
 SVG_STATE = r"""baseline => {
   const key = Symbol.for('aistudio.svgEditor');
-  // The artwork can itself contain live text such as "WORKING TOGETHER".
-  const shown = el => !el.closest('svg') && el.getClientRects().length > 0;
-  const status = '[role=status], [aria-live], [role=toolbar], header, button, ' +
-    '[class*="status" i], [class*="progress" i], [class*="toolbar" i]';
-  const busy = [...document.querySelectorAll('[role=progressbar], progress, [aria-busy=true]')]
-    .some(shown) || [...document.querySelectorAll(':is(' + status + '), :is(' + status + ') *')]
-      .some(el => shown(el) && [...el.childNodes].some(node => node.nodeType === 3 &&
-        /^\s*(?:restoring editable layers|generating|creating|working)(?:[\s.…:]|$)/i
-          .test(node.textContent)));
-  if (busy && !baseline) return {sizes: [], changed: []};
+  // Status text anywhere on the page counts, but not text inside the artwork's <svg>
+  // (a poster can say "WORKING TOGETHER"). Live: "Restoring editable layers..." sits in a
+  // plain div while the editor reloads its last scene.
+  const walker = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
+  let busy = [...document.querySelectorAll('[role=progressbar], progress, [aria-busy=true]')]
+    .some(el => !el.closest('svg') && el.getClientRects().length > 0);
+  for (let node = walker.nextNode(); node && !busy; node = walker.nextNode()) {
+    const el = node.parentElement;
+    busy = !!el && !el.closest('svg') && el.getClientRects().length > 0 &&
+      /^\s*(?:restoring editable layers|generating|creating|working)(?:[\s.\u2026:]|$)/i
+        .test(node.textContent);
+  }
   const nodes = [...document.querySelectorAll('svg')];
   const markup = nodes.map(el => el.outerHTML);
-  const previous = baseline ? new Set(markup) : document[key].previous;
-  document[key] = {previous, nodes};
-  return {sizes: markup.map(html => html.length), changed: markup.map(html => !previous.has(html))};
+  if (baseline) document[key] = {previous: new Set(markup), nodes};
+  else document[key] = {previous: document[key]?.previous ?? new Set(), nodes};
+  const previous = document[key].previous;
+  return {busy, sizes: markup.map(html => html.length),
+          changed: markup.map(html => !previous.has(html))};
 }"""
 
 SERIALIZE_SVG = r"""async index => {

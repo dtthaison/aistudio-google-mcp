@@ -466,7 +466,8 @@ async def test_an_empty_gallery_times_out_and_keeps_the_svg(logged_in_profile, t
     with pytest.raises(BrowserError, match="received 0") as err:
         await flow_svg(logged_in_profile(), "poster", out, project=PID, allow_remix=True,
                        timeout_s=31, **kw)
-    assert sum(made["paused"]) == 31 and not made["downloads"]
+    # 4 s while the editor shows its restored scene twice, then the 31 s gallery wait
+    assert sum(made["paused"]) == 35 and not made["downloads"]
     assert (out / "scene.svg").read_text() == "<svg/>"
     assert "scene.svg" in err.value.hint and "credits fell by 4" in err.value.hint
 

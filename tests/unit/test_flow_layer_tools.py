@@ -14,29 +14,33 @@ def test_svg_busy_uses_visible_editor_status_and_ignores_artwork():
     node = Path(playwright.__file__).parent / "driver" / "node"
     script = """
     const assert = require('node:assert/strict');
+    global.NodeFilter = {SHOW_TEXT: 4};
     const probe = """ + SVG_STATE + """;
-    const element = (textContent, inSvg = false, visible = true) => ({
-      closest: selector => selector === 'svg' && inSvg,
-      childNodes: [{nodeType: 3, textContent}],
-      getClientRects: () => visible ? [1] : []
+    const text = (textContent, inSvg = false, visible = true) => ({
+      textContent,
+      parentElement: {closest: s => s === 'svg' && inSvg,
+                      getClientRects: () => visible ? [1] : []}
     });
     const scene = {outerHTML: '<svg/>'};
-    const status = [element('WORKING TOGETHER', true), element('Generating...', false, false),
-      element('Creates new editable layers & live text · takes up to 2 min')];
+    // the artwork's own text, a hidden status, and the editor's hint line
+    const texts = [text('WORKING TOGETHER', true), text('Generating...', false, false),
+      text('Creates new editable layers & live text · takes up to 2 min')];
     const progress = [];
-    const document = {
-      body: {innerText: 'WORKING TOGETHER'},
-      querySelectorAll: s => s === 'svg' ? [scene] :
-        s.includes('[role=progressbar]') ? progress : s.includes('[role=status]') ? status : []
+    global.document = {
+      body: {},
+      createTreeWalker: () => { let i = 0; return {nextNode: () => texts[i++] || null}; },
+      querySelectorAll: s => s === 'svg' ? [scene] : progress
     };
     probe(true);
     scene.outerHTML = '<svg><text>WORKING TOGETHER</text></svg>';
-    assert.deepEqual(probe(false).changed, [true]);
-    status.push(element('Restoring editable layers...'));
-    assert.deepEqual(probe(false).sizes, []);
-    status.pop();
-    progress.push(element(''));
-    assert.deepEqual(probe(false).sizes, []);
+    let state = probe(false);
+    assert.equal(state.busy, false);
+    assert.deepEqual(state.changed, [true]);
+    texts.push(text('Restoring editable layers...'));  // a plain div, outside the svg
+    assert.equal(probe(false).busy, true);
+    texts.pop();
+    progress.push({closest: () => false, getClientRects: () => [1]});
+    assert.equal(probe(false).busy, true);
     """
     subprocess.run([node, "-e", script], check=True, timeout=10)
 
