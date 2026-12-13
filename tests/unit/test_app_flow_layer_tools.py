@@ -319,7 +319,7 @@ class SvgSession(FakeSession):
 
     def __init__(self, start_screen, *, layered=False, landed=None):
         super().__init__(None, landed=landed)
-        self.start_screen, self.layered = start_screen, layered
+        self.start_screen, self.layered, self.restoring = start_screen, layered, 0
 
     async def controls(self):
         start = [Control(1, "button", "Create from prompt")] if self.start_screen else []
@@ -334,7 +334,12 @@ class SvgSession(FakeSession):
         pass
 
     async def evaluate(self, js, arg=None):
-        from aistudio._flow.layer_tools import SERIALIZE_SVG, SVG_STATE
+        from aistudio._flow.layer_tools import SERIALIZE_SVG, SVG_SETTLED, SVG_STATE
+        if js == SVG_SETTLED:
+            # the editor first restores its last scene, then the scene stays put
+            self.calls.append(("settled?", None))
+            restoring = sum(1 for label, _ in self.calls if label == "settled?") <= self.restoring
+            return {"busy": restoring, "shape": "3" if restoring else "3,120"}
         if js == SVG_STATE:
             return {"sizes": [10, 5000], "changed": [False, True]}
         assert js == SERIALIZE_SVG and arg == 1
@@ -359,9 +364,24 @@ async def test_svg_create_works_with_or_without_the_start_screen(start_screen):
     session = SvgSession(start_screen)
     scene = await _create_svg(SvgRun(session), "a dragon", 30.0, pause)
     assert scene["texts"] == 1
-    labels = [label for label, _ in session.calls]
+    labels = [label for label, _ in session.calls if label != "settled?"]
     assert labels == ([("Create from prompt")] if start_screen else []) + [
         "Create a new image with editable layers...", "Create"]
+
+
+async def test_svg_types_the_prompt_only_after_the_last_scene_is_restored():
+    from aistudio._app.flow_layer_tools import _create_svg
+
+    async def pause(_s):
+        pass
+
+    session = SvgSession(False)
+    session.restoring = 3
+    await _create_svg(SvgRun(session), "a dragon", 30.0, pause)
+    labels = [label for label, _ in session.calls]
+    # 3 busy looks, then the same scene twice in a row, before the prompt is typed
+    assert labels[:6] == ["settled?"] * 6
+    assert labels[6:] == ["Create a new image with editable layers...", "Create"]
 
 
 def test_a_hidden_slicing_preview_does_not_count_as_busy():

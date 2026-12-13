@@ -49,6 +49,22 @@ SVG_STATE = r"""baseline => {
           changed: markup.map(html => !previous.has(html))};
 }"""
 
+# A cheap look while the editor restores its last scene: outerHTML of a 48 MB scene took
+# 26-93 s per call live while the page was still busy, so count elements instead.
+SVG_SETTLED = r"""() => {
+  const walker = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
+  let busy = [...document.querySelectorAll('[role=progressbar], progress, [aria-busy=true]')]
+    .some(el => !el.closest('svg') && el.getClientRects().length > 0);
+  for (let node = walker.nextNode(); node && !busy; node = walker.nextNode()) {
+    const el = node.parentElement;
+    busy = !!el && !el.closest('svg') && el.getClientRects().length > 0 &&
+      /^\s*(?:restoring editable layers|generating|creating|working)(?:[\s.\u2026:]|$)/i
+        .test(node.textContent);
+  }
+  return {busy, shape: [...document.querySelectorAll('svg')]
+    .map(el => el.getElementsByTagName('*').length).join(',')};
+}"""
+
 SERIALIZE_SVG = r"""async index => {
   const svg = document[Symbol.for('aistudio.svgEditor')].nodes[index].cloneNode(true);
   const xmlns = 'http://www.w3.org/2000/xmlns/';

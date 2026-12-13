@@ -32,6 +32,7 @@ from aistudio._flow.layer_tools import (
     IMAGE_SUFFIX,
     LAYER_STATE,
     SERIALIZE_SVG,
+    SVG_SETTLED,
     SVG_STATE,
     decode_image_url,
     image_size,
@@ -521,18 +522,15 @@ async def _create_svg(run: _TemplateRun, prompt: str, timeout_s: float,
         await _act_control(session, start, None, settle_s)
     # live: the editor reloads its last scene after opening ("Restoring editable layers...");
     # a baseline taken before that scene is back would take the old scene for the new one
-    quiet: dict[str, int] = {"polls": 0, "size": -1}
+    quiet: dict[str, Any] = {"polls": 0, "shape": None}
 
     async def restored() -> bool | None:
-        state = await session.evaluate(SVG_STATE, True)
-        index = largest_svg(state["sizes"])
-        size = -1 if index is None else int(state["sizes"][index])
-        steady = not state.get("busy") and size == quiet["size"]
-        quiet.update(polls=quiet["polls"] + 1 if steady else 0, size=size)
+        state = await session.evaluate(SVG_SETTLED)
+        steady = not state.get("busy") and state.get("shape") == quiet["shape"]
+        quiet.update(polls=quiet["polls"] + 1 if steady else 0, shape=state.get("shape"))
         return True if quiet["polls"] >= 2 else None
 
-    await _wait_for_result(restored, "SVG Editor to restore its last scene",
-                           min(90.0, timeout_s), pause)
+    await _wait_for_result(restored, "SVG Editor to restore its last scene", timeout_s, pause)
     text_controls = [c for c in await session.controls() if c.kind == "text"]
     await _act_control(session, resolve(text_controls, "Create a new image"), prompt, settle_s)
     await session.evaluate(SVG_STATE, True)
