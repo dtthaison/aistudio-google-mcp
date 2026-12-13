@@ -1620,13 +1620,47 @@ made-up bodies of the same shape (`prompt_wire` in `tests/conftest.py`).
   | Sticker Maker: Write a Prompt, Die-cut vinyl, Generate | RGBA 1024x1024, 63% transparent, saved to Flow | 0 |
   | SVG Editor: Create from prompt, Save to gallery | 4 images: sun and bicycle layers (RGBA), background plate, full composite; the text "RIDE" stays a live text layer | 0 |
   | Image Extract: sample, Export layer PNG | the "Running Dog" cut-out layer (RGBA) | 0 |
-- **Named object segments in the image editor.** The image editor detects named segments on the
-  image (`button.segment-box` elements whose `aria-label` is the detected object's name);
-  clicking a segment offers **Edit**, **Extract**, **Color** and **Remove**. Remove puts a chip
-  ("Remove the birch trees") in the box "What do you want to change?"; the box's button reads
-  **"Apply 1 change"** (a synthetic JS click is ignored; a real pointer click works) and makes a
-  new media (a new `/edit/<media_id>`). The box's Settings trigger shows the model (Nano Banana 3
-  by default; 2 Lite, 2.1 and 3 offered) and "Generating will use 0 credits".
+- **Named object segments in the image editor (live 2026-12-13).** Opening
+  `/project/<project_id>/edit/<media_id>` detects named objects within ~5-30 s as
+  `button.segment-box` elements whose `aria-label` is the object's name ("Cat", "Bicycle",
+  "Potted plant", "White wall"; names can repeat, e.g. "Wooden door" twice). A synthetic JS
+  click on a segment is unreliable; focusing the button and pressing Enter (or a real mouse
+  click at its centre) selects it and opens a toolbar with **Edit**, **Extract**, **Color** and
+  **Remove** plus a "Describe changes for the \<name\>" box. Toolbar locators time out on a
+  second segment after re-render, so real mouse clicks at the last visible matching button's
+  centre are used.
+  - **Remove** adds a `"Remove the <name>"` chip to "What do you want to change?".
+  - **Edit** types into "Describe changes for the \<name\>" and presses Enter, adding a
+    `"<Name>: <instruction>"` chip.
+  - **Color** opens a `"Hex color"` textbox (e.g. `#10B981`); filling `#RRGGBB` and pressing
+    Enter adds a `"<Name>: #RRGGBB"` chip. There is no Done button for Color; the top-right
+    "Done" (`aria-label="Done editing"`, y≈38 px) closes the editor.
+  - **Extract** opens a panel with two options, **"Remove background NB3"** and **"Extract
+    NB3"** (accessible names include the icon ligature, e.g. `library_add Extract NB3`), and a
+    panel **"Done"** button below the top bar (centre y > 120 px). Neither option is chosen when
+    the panel opens: Done alone only closes it. Press an option (real pointer click), then Done:
+    the work starts at once (`"Extracting..."` toast, no Apply step). Extract makes an RGBA PNG
+    of only that object (2720x1530, 90% transparent, ~1 min, 0 credits) as a new media in its
+    own workflow; Remove background (the object kept, the rest transparent) joins the source
+    image's workflow.
+  - Adding a chip hides the segment boxes; pressing the left-rail **"Select"** button brings
+    them back so multiple chips can share one **"Apply N change(s)"** (`done_all`; real pointer
+    click required; ~3 min, 0 credits). The editor URL does not reliably change after Apply, so
+    the new media is detected by polling the project's media list. Next to Apply, **"Settings
+    trigger"** (showing the model, "Nano Banana 3" by default; 2 Lite, 2.1 and 3 offered) opens
+    a panel with "Original" aspect, model, "1k" / "2k", "Thinking level" Low/Medium/High, and
+    `"Generating will use 0 credits"` (`"0 credits"` is a link).
+  - **Versions share a workflow.** Every applied change (and Remove background) adds a new media
+    to the source image's workflow (`workflow_id`, field [2] of the project's media record). A
+    tile in the project grid opens `/edit/<workflow_id>` on the newest version; the right-hand
+    history column lists the versions oldest first (img alt "Tile displaying a user's image";
+    the shown one is the thumbnail button with `aria-current="true"`), and pressing a tile shows
+    that version. After a workflow gained versions, `/edit/<media_id>` of a version showed a
+    blank editor (no image, no segments), so `flow image-edit` opens the workflow and presses
+    the version's tile (scrolled into view first: the oldest can sit above the top edge).
+  - Measured with `flow image-edit` (0 credits each): Edit "make it a vintage green bicycle" +
+    Color "#2255FF" on the pot, one Apply: 84 s; Remove "Bicycle" on an older version: 67 s;
+    Extract "Potted plant": 61 s; Remove background "Bicycle": 62 s.
 - **New Google template Flow Tools (8 added).** `flow tool list --kind template` now includes 8
   new Google templates: **SVG Editor**, **Image Extract**, **Parallax Poster**, **Blueprint
   Editor**, **Image Brush**, **Collage**, **Sticker Maker** and **Form Fill**. Their code calls
