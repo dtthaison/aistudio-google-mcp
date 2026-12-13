@@ -182,7 +182,7 @@ async def test_allow_remix_cannot_run_an_edited_redirect(logged_in_profile, tmp_
 @pytest.mark.parametrize("edited", [True, False])
 async def test_full_source_comparison_requires_permission(logged_in_profile, tmp_path, edited):
     original = replace(MY_EXTRACT, id=EXTRACT_ID, name="Image Extract", kind="template")
-    source = EXTRACT_CODE + "Flow.media.select({});"
+    source = EXTRACT_CODE + "Flow.media.saveLayeredSvg({});"  # outside Image Extract's set
     code = {EXTRACT_ID: source, MY_EXTRACT.id: source + ("edited();" if edited else "")}
     image = tmp_path / "cat.png"
     image.write_bytes(png(8, 8))
@@ -442,21 +442,22 @@ async def test_ambiguous_gallery_lists_ids_without_downloading(logged_in_profile
 async def test_svg_waits_for_the_right_gallery_count(logged_in_profile, tmp_path, layered):
     count = 1 if layered else 4
     images = [gallery_image(f"m{n}") for n in range(count)]
-    kw, made = gallery_harness([[]] + [images[:count // 2]] * 16 + [images], svg=True,
+    kw, made = gallery_harness([[]] + [images[:count // 2]] * 8 + [images], svg=True,
                                layered=layered)
     got = await flow_svg(logged_in_profile(), "poster", tmp_path / "out", project=PID,
                          allow_remix=True, timeout_s=60, **kw)
     assert got["remix_created"] is True
-    assert got["gallery_expected"] == got["gallery_received"] == count
+    # layered: exactly one; flat: no count is known, so the set must stop growing first
+    assert got["gallery_expected"] == (1 if layered else None)
+    assert got["gallery_received"] == count
     assert [item["media_id"] for item in got["saved"]] == [m.media_id for m in images]
-    assert sum(made["paused"]) > 25
+    assert sum(made["paused"]) > 15  # waited past the half-saved snapshots
 
 
-async def test_partial_gallery_times_out_and_keeps_the_svg(logged_in_profile, tmp_path):
-    kw, made = gallery_harness([[], [gallery_image("a"), gallery_image("b")]], svg=True,
-                               credits=(100, 96))
+async def test_an_empty_gallery_times_out_and_keeps_the_svg(logged_in_profile, tmp_path):
+    kw, made = gallery_harness([[], []], svg=True, credits=(100, 96))
     out = tmp_path / "out"
-    with pytest.raises(BrowserError, match="expected 4, received 2") as err:
+    with pytest.raises(BrowserError, match="received 0") as err:
         await flow_svg(logged_in_profile(), "poster", out, project=PID, allow_remix=True,
                        timeout_s=31, **kw)
     assert sum(made["paused"]) == 31 and not made["downloads"]

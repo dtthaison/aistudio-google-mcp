@@ -47,11 +47,27 @@ from aistudio.paths import Profile
 _IMAGE_EXTRACT = ("619edd60-ed09-4302-a567-2acbd7a59006", "Image Extract")
 _SVG_EDITOR = ("73537abf-077c-4a0f-a2bc-780034e741db", "SVG Editor")
 _STICKER_MAKER = ("cd387165-4ec4-463b-a1e9-4ba87a1fc7f9", "Sticker Maker")
+# Flow calls in Google's templates (exported live 2026-12-13): a remix is reused only when its
+# calls stay inside its template's set and include the template's own generator.
+_SHARED_CALLS = {"Flow.collections", "Flow.collections.getOrCreate", "Flow.download",
+                 "Flow.generate", "Flow.generate.image", "Flow.generate.imageLayers", "Flow.media",
+                 "Flow.media.getBase", "Flow.media.getUrl", "Flow.media.registerDropTarget",
+                 "Flow.media.select", "Flow.save", "Flow.storage", "Flow.storage.getItem",
+                 "Flow.storage.keys", "Flow.storage.removeItem", "Flow.storage.setItem",
+                 "Flow.upload"}
 _TEMPLATE_CALLS = {
-    "Image Extract": {"Flow.upload", "Flow.generate.imageLayers"},
-    "Sticker Maker": {"Flow.generate.image", "Flow.save"},
-    "SVG Editor": {"Flow.generate.svgLayers", "Flow.media.saveLayeredSvg", "Flow.save"},
+    "Image Extract": _SHARED_CALLS,
+    "Sticker Maker": _SHARED_CALLS | {"Flow.media.selectMultiple"},
+    "SVG Editor": _SHARED_CALLS | {"Flow.camera.stream", "Flow.generate.svgLayers",
+                                   "Flow.media.onOpen", "Flow.media.saveLayeredSvg"},
 }
+_TEMPLATE_CORE = {
+    "Image Extract": "Flow.generate.imageLayers",
+    "Sticker Maker": "Flow.generate.image",
+    "SVG Editor": "Flow.generate.svgLayers",
+}
+_CLOCK_SKEW_S = 5
+_QUIET_POLLS = 15  # 30 s without a new image (flat saves arrive one by one)
 _REMIX_HINT = ("pass --allow-remix to open Google's template, or use flow tool use "
                "with a specific id")
 STICKER_STYLES = {
@@ -78,8 +94,11 @@ async def _matches_template(page: Any, tool: FlowTool, name: str, *,
     calls = set(_flow_calls(files))
     if not calls or any(call.startswith("Flow.generate.video") for call in calls):
         return False
-    if calls == _TEMPLATE_CALLS[name] and not any(
-            re.search(r"\bFlow(?:\s+\.|\s*\?\.|\s*\[|\.\s+)", file.text) for file in files):
+    # `Flow ['generate']`, `Flow .generate` or `generate?.video` would hide a call from
+    # _flow_calls; none of these shapes is in Google's templates.
+    hidden = re.compile(r"\bFlow\s*\[|\bFlow\s+\.|generate\s*(?:\?\.|\.|\[\s*['\"])\s*video\b")
+    if (_TEMPLATE_CORE[name] in calls and calls <= _TEMPLATE_CALLS[name]
+            and not any(hidden.search(file.text) for file in files)):
         return True
     # With permission, a redirect to an older copy may expose additional SDK calls.
     # Trust those only if every source file matches the actual first-party template.
@@ -105,10 +124,12 @@ class _TemplateRun:
     after: int | None = None
     started: bool = False
     remix_created: bool | None = None
+    opened_at: int = 0  # epoch seconds when the tool opened: its jobs are created after this
 
     async def open(self, timeout_s: float) -> None:
         self.before = await _credits_before(self.page)
         self.started = True
+        self.opened_at = int(time.time())
         url = TOOL_URL.format(project=self.project, tool=self.tool_id)
         landed = await self.session.open(url, timeout_s=min(timeout_s, 60.0))
         actual_id = urlsplit(landed).path.rstrip("/").partition("/tool/")[2]
@@ -343,20 +364,24 @@ async def _press(session: Any, label: str, timeout_s: float) -> None:
 
 async def _save_gallery(run: _TemplateRun, button: str, out: Path, timeout_s: float,
                         downloader: Callable[[str], Any], pause: Callable[[float], Awaitable[Any]],
-                        *, expected: int = 1) -> list[dict[str, Any]]:
+                        *, expected: int | None = 1) -> list[dict[str, Any]]:
     await _wait(run.session, Step(button, None, wait="control"), timeout_s, pause,
                 timeout_option="--timeout")
     known = {media.media_id for media in (await run.page.read_contents(run.project)).media}
     control = resolve(await run.session.controls(), button)
-    started = int(time.time())  # Flow records the creation time in whole epoch seconds
+    # Flow stamps a saved image with its generation job's time (live: before the save press),
+    # in whole seconds on its own clock: count from when the tool opened, less a little skew
+    started = (run.opened_at or int(time.time())) - _CLOCK_SKEW_S
     await _act_control(run.session, control, None, min(_SETTLE_S, timeout_s))
 
     # A late project listing can include earlier jobs. Require a complete set of fresh
     # images on two polls, and never choose between competing ids, even across snapshots.
     seen: set[str] = set()
+    quiet = {"polls": 0}
 
     def progress() -> str:
-        return f"{run.name} gallery images (expected {expected}, received {len(seen)})"
+        wanted = "" if expected is None else f"expected {expected}, "
+        return f"{run.name} gallery images ({wanted}received {len(seen)})"
 
     async def images() -> list[FlowMedia] | None:
         contents = await run.page.read_contents(run.project)
@@ -365,10 +390,16 @@ async def _save_gallery(run: _TemplateRun, button: str, out: Path, timeout_s: fl
                  and m.status in (None, 3) and _media_kind(m) == "image"}
         stable = seen == fresh.keys()
         seen.update(fresh)
-        if len(seen) > expected:
+        if expected is not None and len(seen) > expected:
             raise BrowserError(f"ambiguous {progress()}: {', '.join(sorted(seen))}",
                                hint="check the project's gallery in Flow before retrying")
-        if not stable or len(fresh) != expected:
+        quiet["polls"] = quiet["polls"] + 1 if stable and fresh else 0
+        if expected is None:
+            # how many a save makes depends on the Flow build (one layered SVG, or flat
+            # PNGs per layer): take the set once it has stopped growing for a few polls
+            if quiet["polls"] < _QUIET_POLLS:
+                return None
+        elif not stable or len(fresh) != expected:
             return None
         found = []
         for media_id, listed in fresh.items():
@@ -482,7 +513,7 @@ async def flow_svg(profile: Profile, prompt: str, out: Path, *, project: str | N
         xml = scene["xml"].encode("utf-8")
         out.mkdir(parents=True, exist_ok=True)
         path = write_file(out / "scene.svg", xml, overwrite=force)
-        expected = 1 if scene.get("layered") else scene["images"] + 1
+        expected = 1 if scene.get("layered") else None
         try:
             saved = await _save_gallery(run, "Save to gallery", out, timeout_s, downloader, pause,
                                         expected=expected)
