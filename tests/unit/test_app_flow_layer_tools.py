@@ -532,3 +532,11 @@ async def test_svg_waits_while_a_gallery_image_is_still_running(logged_in_profil
     got = await flow_svg(logged_in_profile(), "poster", tmp_path / "out", project=PID,
                          allow_remix=True, timeout_s=120, **kw)
     assert got["gallery_received"] == 2
+
+
+def test_sticker_prompt_never_picks_the_style_box():
+    from aistudio._app.flow_layer_tools import _sticker_prompt
+    controls = [Control(5, "text", "Style or change"), Control(14, "text", "Prompt")]
+    assert _sticker_prompt(controls).n == 14
+    assert _sticker_prompt([Control(5, "text", "Style or change"),
+                            Control(9, "text", "Describe it")]).n == 9

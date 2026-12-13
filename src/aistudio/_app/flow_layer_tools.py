@@ -422,10 +422,15 @@ async def _save_gallery(run: _TemplateRun, button: str, out: Path, timeout_s: fl
 
 
 def _sticker_prompt(controls: list[Control]) -> Control:
-    texts = [control for control in controls if control.kind == "text" and not control.disabled]
-    if len(texts) == 1:
-        return texts[0]
-    return resolve(texts, "prompt")
+    # the subject box is labelled "Prompt"; "Style or change" is the custom-style box
+    texts = [c for c in controls if c.kind == "text" and not c.disabled]
+    exact = [c for c in texts if c.label.strip().casefold() == "prompt"]
+    if len(exact) == 1:
+        return exact[0]
+    others = [c for c in texts if "style" not in c.label.casefold()]
+    if len(others) == 1:
+        return others[0]
+    return resolve(others or texts, "prompt")
 
 
 async def _set_prompt(session: Any, controls: list[Control], subject: str, settle_s: float,
@@ -474,6 +479,14 @@ async def flow_sticker(profile: Profile, subject: str, out: Path, *, style: str 
         if quickstart is not None:
             await _act_control(session, quickstart, None, min(_SETTLE_S, timeout_s))
             controls = await session.controls()
+        # live: a used remix can reopen on its "Photo" source; the subject box shows only
+        # after the "Prompt" source button is pressed
+        if not any(c.kind == "text" and c.label.strip().casefold() == "prompt" for c in controls):
+            source = next((c for c in controls
+                           if c.kind == "button" and c.label.strip() == "Prompt"), None)
+            if source is not None:
+                await _act_control(session, source, None, min(_SETTLE_S, timeout_s))
+                controls = await session.controls()
         await _set_prompt(session, controls, subject, min(_SETTLE_S, timeout_s), pause)
         await _press(session, STICKER_STYLES[style], timeout_s)
         # live: Generate stays disabled for a moment after the prompt and style are set
