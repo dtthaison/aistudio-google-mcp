@@ -1662,3 +1662,16 @@ made-up bodies of the same shape (`prompt_wire` in `tests/conftest.py`).
   did. `flow sticker --style die-cut` then gave an RGBA 1024x1024 PNG with the Gemini sparkle
   mark in a corner and no visible white die-cut border (0 credits). Credits stayed the
   same across all three (0 credits).
+- **SVG Editor restores every saved scene, and that can run a small browser out of memory
+  (live 2026-12-13).** On opening, the editor shows "Restoring editable layers..." for 20-160 s
+  and puts its earlier scenes back into the page, as separate `<svg>` elements of 20-50 MB
+  each (22 `<svg>` after four runs, three of them 32-48 MB). Reading their `outerHTML` while
+  it restores took 26-93 s per call, so the CLI compares element counts, `<image>` href
+  lengths and `<text>` instead, and serialises only the new scene once. Typing before the
+  restore ends made the old scene look like the new one (a "NIGHT" prompt returned the
+  earlier "RIDE" scene), so the CLI waits for the restore to finish first. On a ShardX VPS
+  whose launcher service has `MemoryMax=6G` shared by every profile, the editor tab
+  (about 1 GB anonymous plus 0.5 GB shared memory) was killed by the kernel's cgroup
+  out-of-memory killer during the restore three times in a row; the CLI then reports "could
+  not read the tool's screen". Each run adds one more saved scene, so it gets worse with use.
+  Sticker Maker and Image Extract were not affected.

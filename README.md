@@ -176,6 +176,8 @@ aistudio flow svg "a cycling poster with the word RIDE" -o poster   # SVG Editor
 The last three drive Flow's Nano Banana 3 templates (measured 0 credits on 2026-12-12).
 They reuse a single matching tool after checking its saved Flow API calls. If the name or code
 is ambiguous, `--allow-remix` opens Google's template and may add a copy to your tools.
+`flow svg` needs a browser with room to spare: the SVG Editor reloads every scene it saved
+before (20-50 MB each), and on a 6 GB remote browser that ran out of memory after a few runs.
 Check `remix_created` in the JSON result. Each command logs its run in `aistudio spend` and
 reports a drop in credits even if the run fails.
 
