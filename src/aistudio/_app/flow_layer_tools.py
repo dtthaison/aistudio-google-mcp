@@ -3,7 +3,9 @@
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import re
+import sys
 import time
 from collections.abc import AsyncIterator, Awaitable, Callable
 from contextlib import asynccontextmanager
@@ -179,16 +181,33 @@ class _TemplateRun:
                 raise
             self.after = await _credits_before(self.page)
             report = self.report()
-            if "warning" not in report:
-                raise
-            warning = report["warning"]
+            notes = []
+            if self.remix_created:
+                notes.append(f"this run added \"Remix of {self.name}\" ({self.tool_id}) "
+                             "to your Flow tools")
+            if "warning" in report:
+                notes.append(report["warning"])
             if isinstance(exc, AIStudioError):
-                exc.hint = f"{exc.hint}. {warning}" if exc.hint else warning
                 exc.credits_spent = report["credits_spent"]
+                if notes:
+                    exc.hint = ". ".join([exc.hint, *notes] if exc.hint else notes)
                 raise
-            error = ServerError(f"{type(exc).__name__}: {exc}", hint=warning)
+            # an unexpected error too: wrap it so the spend log gets the measured credits
+            error = ServerError(f"{type(exc).__name__}: {exc}",
+                                hint=". ".join(notes) if notes else None)
             error.credits_spent = report["credits_spent"]
             raise error from exc
+        except BaseException:
+            # Ctrl-C or a cancelled task: still look at the credits once, briefly, and say
+            # so if they fell, since the spend log never sees this run
+            if self.started:
+                with contextlib.suppress(Exception, asyncio.CancelledError):
+                    self.after = await asyncio.wait_for(_credits_before(self.page), 10)
+                    spent = self.report()["credits_spent"]
+                    if spent:
+                        print(f"aistudio: Flow credits fell by {spent} during the interrupted "
+                              f"{self.name} run", file=sys.stderr)
+            raise
         else:
             if self.started:
                 self.after = await _credits_before(self.page)
@@ -272,15 +291,96 @@ def _media_id(source: Path) -> str:
     return media_id
 
 
+def _png_complete(data: bytes) -> bool:
+    """True when the PNG's chunks all fit and reach IEND (bytes after it are allowed)."""
+    pos = 8
+    while pos + 12 <= len(data):
+        length = int.from_bytes(data[pos:pos + 4], "big")
+        kind = data[pos + 4:pos + 8]
+        pos += 12 + length
+        if pos > len(data):
+            return False
+        if kind == b"IEND":
+            return True
+    return False
+
+
+def _webp_complete(data: bytes) -> bool:
+    """True when the file is as long as its RIFF size says (when set), every chunk inside that
+    size fits, and one of them holds image data (VP8, VP8L, or a frame past its header)."""
+    declared = int.from_bytes(data[4:8], "little")
+    if declared and len(data) < 8 + declared:
+        return False
+    limit = 8 + declared if declared else len(data)
+    pos, image = 12, False
+    while pos + 8 <= limit:
+        kind = data[pos:pos + 4]
+        size = int.from_bytes(data[pos + 4:pos + 8], "little")
+        pos += 8 + size + (size & 1)
+        if pos > limit + (size & 1):  # the pad byte after an odd chunk may be missing
+            return False
+        image = image or (kind in (b"VP8 ", b"VP8L") and size > 0) or (
+            kind == b"ANMF" and size > 16)
+    return image and pos >= limit
+
+
+def _jpeg_complete(data: bytes) -> bool:
+    """True when the main JPEG image reaches its end marker.
+
+    Walks the segments by their lengths, so an EXIF thumbnail's own end marker does not count
+    and data appended after the image (Motion Photos) does not matter."""
+    pos = 2  # after Start Of Image
+    while pos + 1 < len(data):
+        if data[pos] != 0xFF:
+            return False
+        marker = data[pos + 1]
+        if marker == 0xFF:  # fill byte
+            pos += 1
+            continue
+        if marker == 0xD9:
+            return True
+        if marker == 0x01 or 0xD0 <= marker <= 0xD8:  # markers without a length
+            pos += 2
+            continue
+        if pos + 4 > len(data):
+            return False
+        end = pos + 2 + int.from_bytes(data[pos + 2:pos + 4], "big")
+        if end > len(data):
+            return False
+        pos = end
+        if marker != 0xDA:
+            continue
+        # entropy-coded data after Start Of Scan: skip stuffed bytes and restart markers
+        while True:
+            pos = data.find(b"\xff", pos)
+            if pos < 0 or pos + 1 >= len(data):
+                return False
+            following = data[pos + 1]
+            if following == 0x00 or 0xD0 <= following <= 0xD7 or following == 0xFF:
+                pos += 1
+                continue
+            break  # a real marker: EOI, or the tables before the next progressive scan
+    return False
+
+
 def _check_layer_input(source: Path) -> None:
     try:
         with source.open("rb") as stream:
             header = stream.read(12)
+            if header.startswith(b"\x89PNG\r\n\x1a\n"):
+                check = _png_complete
+            elif header.startswith(b"\xff\xd8\xff"):
+                check = _jpeg_complete
+            elif header[:4] == b"RIFF" and header[8:12] == b"WEBP":
+                check = _webp_complete
+            else:
+                raise ValidationError(f"{source} is not a PNG, JPEG or WebP image")
+            data = header + stream.read()  # only an image's bytes are read whole
     except OSError as exc:
         raise ValidationError(f"cannot read {source}: {exc}") from exc
-    if not (header.startswith((b"\x89PNG\r\n\x1a\n", b"\xff\xd8\xff"))
-            or (header[:4] == b"RIFF" and header[8:12] == b"WEBP")):
-        raise ValidationError(f"{source} is not a PNG, JPEG or WebP image")
+    if not check(data):
+        raise ValidationError(f"{source} looks cut off (the image does not end where it should)",
+                              hint="save or download the image again")
 
 
 async def _download_input(run: _TemplateRun, media_id: str, folder: Path,

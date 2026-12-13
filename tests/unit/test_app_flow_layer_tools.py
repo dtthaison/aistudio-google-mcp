@@ -18,9 +18,19 @@ MY_EXTRACT = FlowTool("ee11", "Remix of Image Extract", "Layers", "v1", "mine", 
 EXTRACT_CODE = "Flow.upload({}); Flow.generate.imageLayers({});"
 
 
+def segment(marker, body):
+    return b"\xff" + bytes([marker]) + (len(body) + 2).to_bytes(2, "big") + body
+
+
+# a JPEG whose EXIF block holds a thumbnail with its own end marker, then one scan
+THUMB = b"\xff\xd8" + b"thumb" + b"\xff\xd9"
+JPEG = (b"\xff\xd8" + segment(0xE1, b"Exif\x00\x00" + THUMB) + segment(0xDB, b"\x00" * 4)
+        + segment(0xDA, b"\x01\x01\x00") + b"\x12\xff\x00\x34\xff\xd0\x56" + b"\xff\xd9")
+
+
 def png(width, height):
     return (b"\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR" + struct.pack(">II", width, height)
-            + b"\x08\x06\x00\x00\x00")
+            + b"\x08\x06\x00\x00\x00" + b"crc!" + b"\x00\x00\x00\x00IEND\xaeB`\x82")
 
 
 def data_url(data):
@@ -269,13 +279,25 @@ async def test_layers_reject_non_images_before_chrome(logged_in_profile, tmp_pat
     assert not made
 
 
-@pytest.mark.parametrize("data", [png(8, 8), b"\xff\xd8\xff\xe0", b"RIFF1234WEBPVP8 "])
+@pytest.mark.parametrize("data", [png(8, 8), JPEG,
+                                  b"RIFF\x0e\x00\x00\x00WEBPVP8 \x02\x00\x00\x00ab"])
 async def test_layers_accept_image_signatures_without_extensions(logged_in_profile, tmp_path, data):
     image = tmp_path / "input"
     image.write_bytes(data)
     kw, made = harness(states=[{"ids": []}, {"layers": LAYERS}])
     await flow_layers(logged_in_profile(), image, tmp_path / "out", project=PID, **kw)
     assert ("act", 1, str(image)) in made["session"].calls
+
+
+@pytest.mark.parametrize("data", [png(8, 8)[:-6], JPEG[:-2],
+                                  b"RIFF\x00\x00\x00\x00WEBPVP8 \x00\x10\x00\x00ab"])
+async def test_layers_refuse_a_cut_off_image(logged_in_profile, tmp_path, data):
+    image = tmp_path / "input.png"
+    image.write_bytes(data)
+    kw, made = harness()
+    with pytest.raises(ValidationError, match="cut off"):
+        await flow_layers(logged_in_profile(), image, tmp_path / "out", project=PID, **kw)
+    assert not made
 
 
 @pytest.mark.parametrize(("subject", "style", "message"), [
@@ -578,3 +600,61 @@ async def test_svg_failure_suggests_a_new_project(logged_in_profile, tmp_path, m
                        allow_remix=True, timeout_s=30, **kw)
     assert err.value.hint.startswith("check the tool in Flow. ")
     assert "flow project create" in err.value.hint
+
+
+async def test_a_failed_run_records_zero_credits(logged_in_profile, tmp_path, monkeypatch):
+    import aistudio._app.flow_layer_tools as tools
+
+    async def crashed(run, _prompt, timeout_s, _pause):
+        await run.open(timeout_s)
+        raise BrowserError("could not read the tool's screen")
+
+    monkeypatch.setattr(tools, "_create_svg", crashed)
+    kw, _made = gallery_harness([[]], svg=True, credits=(100, 100))
+    with pytest.raises(BrowserError) as err:
+        await flow_svg(logged_in_profile(), "poster", tmp_path / "out", project=PID,
+                       allow_remix=True, timeout_s=30, **kw)
+    assert err.value.credits_spent == 0
+
+
+async def test_ctrl_c_still_reports_fallen_credits(logged_in_profile, tmp_path, monkeypatch,
+                                                   capsys):
+    import aistudio._app.flow_layer_tools as tools
+
+    async def interrupted(run, _prompt, timeout_s, _pause):
+        await run.open(timeout_s)
+        raise KeyboardInterrupt
+
+    monkeypatch.setattr(tools, "_create_svg", interrupted)
+    kw, _made = gallery_harness([[]], svg=True, credits=(100, 96))
+    with pytest.raises(KeyboardInterrupt):
+        await flow_svg(logged_in_profile(), "poster", tmp_path / "out", project=PID,
+                       allow_remix=True, timeout_s=30, **kw)
+    assert "credits fell by 4" in capsys.readouterr().err
+
+
+def test_jpeg_end_is_found_by_walking_segments():
+    from aistudio._app.flow_layer_tools import _jpeg_complete
+    assert _jpeg_complete(JPEG)
+    assert _jpeg_complete(JPEG + b"\x00" * 200 + b"motion photo video")  # data after the image
+    cut_after_thumbnail = JPEG[:JPEG.index(THUMB) + len(THUMB) + 2]
+    assert not _jpeg_complete(cut_after_thumbnail)  # the thumbnail's end marker is not enough
+    assert not _jpeg_complete(JPEG[:-2])
+    progressive = (JPEG[:-2] + segment(0xC4, b"\x00" * 3) + segment(0xDA, b"\x01") + b"\x07"
+                   + b"\xff\xd9")
+    assert _jpeg_complete(progressive)
+
+
+def test_png_and_webp_are_checked_chunk_by_chunk():
+    from aistudio._app.flow_layer_tools import _png_complete, _webp_complete
+    assert _png_complete(png(8, 8) + b"\x00" * 50)  # padding after IEND is fine
+    assert not _png_complete(png(8, 8)[:-6])
+    assert _webp_complete(b"RIFF\x0e\x00\x00\x00WEBPVP8 \x02\x00\x00\x00ab")
+    assert not _webp_complete(b"RIFF\x00\x00\x00\x00WEBPVP8 \x00\x10\x00\x00ab")
+    assert not _webp_complete(b"RIFF\x04\x00\x00\x00WEBP")
+    vp8x = b"VP8X\x0a\x00\x00\x00" + b"\x00" * 10
+    assert not _webp_complete(b"RIFF\x40\x00\x00\x00WEBP" + vp8x)  # header only, cut off
+    assert not _webp_complete(b"RIFF\x00\x00\x00\x00WEBP" + vp8x)  # no image chunk at all
+    assert not _webp_complete(b"RIFF\x0c\x00\x00\x00WEBPVP8 \x00\x00\x00\x00")  # empty chunk
+    # a header-only file whose declared size ends before trailing image bytes
+    assert not _webp_complete(b"RIFF\x16\x00\x00\x00WEBP" + vp8x + b"VP8 \x02\x00\x00\x00ab")
