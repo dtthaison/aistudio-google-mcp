@@ -1,12 +1,13 @@
 import contextlib
 import struct
 import time
+from pathlib import Path
 
 import pytest
 
 from aistudio._app.flow_image_edit import _version_of, flow_image_edit
 from aistudio._flow.rows import FlowMedia, ProjectContents
-from aistudio.exceptions import BrowserError, ValidationError
+from aistudio.exceptions import BrowserError, ServerError, ValidationError
 
 PID = "72df29b1-e119-4741-ad44-ba18bc1ad34a"
 JPEG_BYTES = b"\xff\xd8\xff\xe0\x00\x10JFIF\x00\x01\x01\x00\x00\x01\x00\x01\x00\x00\xff\xd9"
@@ -153,7 +154,10 @@ def make_harness(
 
 
 async def test_list_returns_segments_without_reading_credits(logged_in_profile):
-    kw, state = make_harness(segments=["Cat", "Bicycle", "Wooden door", "Wooden door"])
+    kw, state = make_harness(
+        snapshots=[[make_media("m-src", created=int(time.time()) - 100)]],
+        segments=["Cat", "Bicycle", "Wooden door", "Wooden door"],
+    )
     got = await flow_image_edit(
         logged_in_profile(),
         "m-src",
@@ -360,3 +364,29 @@ def test_version_of_places_a_media_in_its_workflow_oldest_first():
     assert _version_of(rows, "new") == {"workflow_id": "wf", "version": 2, "versions": 3}
     assert _version_of(rows, "loose") == {}
     assert _version_of(rows, "missing") == {}
+
+
+async def test_refuses_a_media_id_that_is_not_in_the_project(logged_in_profile):
+    kw, state = make_harness(snapshots=[[make_media("other", created=int(time.time()) - 100)]])
+    with pytest.raises(ValidationError, match="no media m-gone in Flow project"):
+        await flow_image_edit(logged_in_profile(), "m-gone", project=PID, removes=["Cat"], **kw)
+    assert ("apply",) not in state["editor"].calls
+
+
+async def test_a_failed_edit_stops_at_once(logged_in_profile, tmp_path):
+    src = make_media("m-src", created=int(time.time()) - 100)
+    bad = make_media("m-bad", status=4)
+    kw, state = make_harness(snapshots=[[src], [src, bad]])
+    with pytest.raises(ServerError, match="Flow failed the edited image m-bad"):
+        await flow_image_edit(logged_in_profile(), "m-src", project=PID, removes=["Cat"],
+                              out=tmp_path / "x.jpg", **kw)
+    assert len(state["paused"]) <= 1
+
+
+async def test_out_may_be_an_existing_folder(logged_in_profile, tmp_path):
+    src = make_media("m-src", created=int(time.time()) - 100)
+    ready = make_media("m-new", image_url="https://flow-content.google/image/m-new")
+    kw, _ = make_harness(snapshots=[[src], [src, ready]], payload=JPEG_BYTES)
+    got = await flow_image_edit(logged_in_profile(), "m-src", project=PID, removes=["Cat"],
+                                out=tmp_path, **kw)
+    assert Path(got["path"]).parent == tmp_path

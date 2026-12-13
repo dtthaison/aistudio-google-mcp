@@ -41,7 +41,7 @@ from aistudio.exceptions import (
 )
 from aistudio.paths import Profile
 
-_CLOCK_SKEW_S = 5
+_CLOCK_SKEW_S = 30  # Flow's clock may run behind ours; `known` drops what existed before
 _POLL_S = 2.0
 
 
@@ -95,11 +95,40 @@ def _version_of(media: Sequence[FlowMedia], media_id: str) -> dict[str, Any]:
     listed = next((m for m in media if m.media_id == media_id), None)
     if listed is None or not listed.workflow_id:
         return {}
-    members = sorted((m for m in media if m.workflow_id == listed.workflow_id),
+    members = sorted((m for m in media if m.workflow_id == listed.workflow_id
+                      and (m.media_id == media_id
+                           or (_media_kind(m) == "image" and m.status in (None, 3)))),
                      key=lambda m: (m.created or 0, m.media_id))
     ids = [m.media_id for m in members]
     return {"workflow_id": listed.workflow_id, "version": ids.index(media_id),
             "versions": len(ids)}
+
+
+async def _locate(page: Any, project_id: str, media_id: str) -> tuple[Any, dict[str, Any]]:
+    """The project's listing and where ``media_id`` sits in it; refuses an id that is not an
+    image of this project (the project lists only its newest workflows, so an older image is
+    looked up on its own)."""
+    contents = await page.read_contents(project_id)
+    listed = next((m for m in contents.media if m.media_id == media_id), None)
+    if listed is None:
+        listed = await page.media_details(media_id)
+        if listed is None or (listed.project_id and listed.project_id != project_id):
+            raise ValidationError(
+                f"no media {media_id} in Flow project {project_id}",
+                hint="pass --project with the image's project id (see aistudio flow media)",
+            )
+        where = ({"workflow_id": listed.workflow_id} if listed.workflow_id else {})
+    else:
+        where = _version_of(contents.media, media_id)
+    kind = _media_kind(listed)
+    if kind != "image":
+        raise ValidationError(f"media {media_id} is a {kind}; image-edit takes an image")
+    if listed.status not in (None, 3):
+        raise ValidationError(
+            f"image {media_id} is not ready yet (running or failed)",
+            hint="check it in Flow, then retry",
+        )
+    return contents, where
 
 
 async def _wait_for_new_image(
@@ -125,6 +154,13 @@ async def _wait_for_new_image(
             and m.created >= started
             and _media_kind(m) == "image"
         ]
+        failed = [m for m in recent if m.status not in (None, 1, 2, 3)]
+        if failed:
+            why = f": {failed[0].error}" if failed[0].error else ""
+            raise ServerError(
+                f"Flow failed the edited image {failed[0].media_id}{why}",
+                hint="check the image in Flow; retry, or change the request",
+            )
         candidates = {m.media_id for m in recent if m.status in (None, 1, 2, 3)}
         seen.update(candidates)
         if len(seen) > 1:
@@ -249,7 +285,7 @@ async def flow_image_edit(
     if not list_segments:
         if out is not None:
             out = out.expanduser()
-        _check_output(out, 1, overwrite)
+        _check_output(out, 1, overwrite, into_folder=out is not None and out.is_dir())
 
     warnings: list[str] = []
     window = "visible" if visible else "minimized"
@@ -258,7 +294,7 @@ async def flow_image_edit(
         editor = editor_factory(ui)
         if list_segments:
             project_id = await _open(page, profile, resolved_project)
-            where = _version_of((await page.read_contents(project_id)).media, cleaned_id)
+            _, where = await _locate(page, project_id, cleaned_id)
             await editor.open(project_id, cleaned_id, **where)
             detected = await editor.segments(timeout_s=min(SEGMENT_TIMEOUT_S, timeout_s))
             if not detected:
@@ -277,26 +313,14 @@ async def flow_image_edit(
         if before is None:
             warnings.append("could not read Flow credits before the run")
         project_id = await _open(page, profile, resolved_project)
-        initial = await page.read_contents(project_id)
-        listed = next((m for m in initial.media if m.media_id == cleaned_id), None)
-        if listed is not None:
-            kind = _media_kind(listed)
-            if kind != "image":
-                raise ValidationError(
-                    f"media {cleaned_id} is a {kind}; image-edit takes an image"
-                )
-            if listed.status not in (None, 3):
-                raise ValidationError(
-                    f"image {cleaned_id} is not ready yet (running or failed)",
-                    hint="check it in Flow, then retry",
-                )
+        initial, where = await _locate(page, project_id, cleaned_id)
         known = {cleaned_id} | {m.media_id for m in initial.media}
 
-        await editor.open(project_id, cleaned_id, **_version_of(initial.media, cleaned_id))
+        await editor.open(project_id, cleaned_id, **where)
         segments = await editor.segments(timeout_s=min(SEGMENT_TIMEOUT_S, timeout_s))
 
         started = False
-        quoted_cost: int | None = 0
+        quoted_cost: int | None = None
         try:
             if extract_name is not None:
                 idx, canonical, warn = match_segment(segments, extract_name)
