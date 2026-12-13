@@ -30,7 +30,7 @@ JPEG = (b"\xff\xd8" + segment(0xE1, b"Exif\x00\x00" + THUMB) + segment(0xDB, b"\
 
 def png(width, height):
     return (b"\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR" + struct.pack(">II", width, height)
-            + b"\x08\x06\x00\x00\x00" + b"\x00\x00\x00\x00IEND\xaeB`\x82")
+            + b"\x08\x06\x00\x00\x00" + b"crc!" + b"\x00\x00\x00\x00IEND\xaeB`\x82")
 
 
 def data_url(data):
@@ -280,7 +280,7 @@ async def test_layers_reject_non_images_before_chrome(logged_in_profile, tmp_pat
 
 
 @pytest.mark.parametrize("data", [png(8, 8), JPEG,
-                                  b"RIFF\x04\x00\x00\x00WEBP"])
+                                  b"RIFF\x10\x00\x00\x00WEBPVP8 \x02\x00\x00\x00ab"])
 async def test_layers_accept_image_signatures_without_extensions(logged_in_profile, tmp_path, data):
     image = tmp_path / "input"
     image.write_bytes(data)
@@ -290,7 +290,7 @@ async def test_layers_accept_image_signatures_without_extensions(logged_in_profi
 
 
 @pytest.mark.parametrize("data", [png(8, 8)[:-6], JPEG[:-2],
-                                  b"RIFF\x40\x00\x00\x00WEBPVP8 "])
+                                  b"RIFF\x00\x00\x00\x00WEBPVP8 \x00\x10\x00\x00ab"])
 async def test_layers_refuse_a_cut_off_image(logged_in_profile, tmp_path, data):
     image = tmp_path / "input.png"
     image.write_bytes(data)
@@ -643,3 +643,12 @@ def test_jpeg_end_is_found_by_walking_segments():
     progressive = (JPEG[:-2] + segment(0xC4, b"\x00" * 3) + segment(0xDA, b"\x01") + b"\x07"
                    + b"\xff\xd9")
     assert _jpeg_complete(progressive)
+
+
+def test_png_and_webp_are_checked_chunk_by_chunk():
+    from aistudio._app.flow_layer_tools import _png_complete, _webp_complete
+    assert _png_complete(png(8, 8) + b"\x00" * 50)  # padding after IEND is fine
+    assert not _png_complete(png(8, 8)[:-6])
+    assert _webp_complete(b"RIFF\x10\x00\x00\x00WEBPVP8 \x02\x00\x00\x00ab")
+    assert not _webp_complete(b"RIFF\x00\x00\x00\x00WEBPVP8 \x00\x10\x00\x00ab")
+    assert not _webp_complete(b"RIFF\x04\x00\x00\x00WEBP")

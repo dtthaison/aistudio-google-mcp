@@ -291,6 +291,32 @@ def _media_id(source: Path) -> str:
     return media_id
 
 
+def _png_complete(data: bytes) -> bool:
+    """True when the PNG's chunks all fit and reach IEND (bytes after it are allowed)."""
+    pos = 8
+    while pos + 12 <= len(data):
+        length = int.from_bytes(data[pos:pos + 4], "big")
+        kind = data[pos + 4:pos + 8]
+        pos += 12 + length
+        if pos > len(data):
+            return False
+        if kind == b"IEND":
+            return True
+    return False
+
+
+def _webp_complete(data: bytes) -> bool:
+    """True when every RIFF chunk after WEBP fits in the file (a zero RIFF size is ignored)."""
+    pos, chunks = 12, 0
+    while pos + 8 <= len(data):
+        size = int.from_bytes(data[pos + 4:pos + 8], "little")
+        pos += 8 + size + (size & 1)
+        if pos > len(data) + (size & 1):  # the pad byte after an odd chunk may be missing
+            return False
+        chunks += 1
+    return chunks > 0 and pos >= len(data)
+
+
 def _jpeg_complete(data: bytes) -> bool:
     """True when the main JPEG image reaches its end marker.
 
@@ -332,18 +358,20 @@ def _jpeg_complete(data: bytes) -> bool:
 
 def _check_layer_input(source: Path) -> None:
     try:
-        data = source.read_bytes()
+        with source.open("rb") as stream:
+            header = stream.read(12)
+            if header.startswith(b"\x89PNG\r\n\x1a\n"):
+                check = _png_complete
+            elif header.startswith(b"\xff\xd8\xff"):
+                check = _jpeg_complete
+            elif header[:4] == b"RIFF" and header[8:12] == b"WEBP":
+                check = _webp_complete
+            else:
+                raise ValidationError(f"{source} is not a PNG, JPEG or WebP image")
+            data = header + stream.read()  # only an image's bytes are read whole
     except OSError as exc:
         raise ValidationError(f"cannot read {source}: {exc}") from exc
-    if data.startswith(b"\x89PNG\r\n\x1a\n"):
-        complete = data.endswith(b"IEND\xaeB`\x82")
-    elif data.startswith(b"\xff\xd8\xff"):
-        complete = _jpeg_complete(data)
-    elif data[:4] == b"RIFF" and data[8:12] == b"WEBP":
-        complete = len(data) >= 8 + int.from_bytes(data[4:8], "little")
-    else:
-        raise ValidationError(f"{source} is not a PNG, JPEG or WebP image")
-    if not complete:
+    if not check(data):
         raise ValidationError(f"{source} looks cut off (the image does not end where it should)",
                               hint="save or download the image again")
 
