@@ -3,7 +3,9 @@
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import re
+import sys
 import time
 from collections.abc import AsyncIterator, Awaitable, Callable
 from contextlib import asynccontextmanager
@@ -179,16 +181,33 @@ class _TemplateRun:
                 raise
             self.after = await _credits_before(self.page)
             report = self.report()
-            if "warning" not in report:
-                raise
-            warning = report["warning"]
+            notes = []
+            if self.remix_created:
+                notes.append(f"this run added \"Remix of {self.name}\" ({self.tool_id}) "
+                             "to your Flow tools")
+            if "warning" in report:
+                notes.append(report["warning"])
             if isinstance(exc, AIStudioError):
-                exc.hint = f"{exc.hint}. {warning}" if exc.hint else warning
                 exc.credits_spent = report["credits_spent"]
+                if notes:
+                    exc.hint = ". ".join([exc.hint, *notes] if exc.hint else notes)
                 raise
-            error = ServerError(f"{type(exc).__name__}: {exc}", hint=warning)
+            if not notes:
+                raise
+            error = ServerError(f"{type(exc).__name__}: {exc}", hint=". ".join(notes))
             error.credits_spent = report["credits_spent"]
             raise error from exc
+        except BaseException:
+            # Ctrl-C or a cancelled task: still look at the credits once, briefly, and say
+            # so if they fell, since the spend log never sees this run
+            if self.started:
+                with contextlib.suppress(Exception, asyncio.CancelledError):
+                    self.after = await asyncio.wait_for(_credits_before(self.page), 10)
+                    spent = self.report()["credits_spent"]
+                    if spent:
+                        print(f"aistudio: Flow credits fell by {spent} during the interrupted "
+                              f"{self.name} run", file=sys.stderr)
+            raise
         else:
             if self.started:
                 self.after = await _credits_before(self.page)
@@ -274,13 +293,21 @@ def _media_id(source: Path) -> str:
 
 def _check_layer_input(source: Path) -> None:
     try:
-        with source.open("rb") as stream:
-            header = stream.read(12)
+        data = source.read_bytes()
     except OSError as exc:
         raise ValidationError(f"cannot read {source}: {exc}") from exc
-    if not (header.startswith((b"\x89PNG\r\n\x1a\n", b"\xff\xd8\xff"))
-            or (header[:4] == b"RIFF" and header[8:12] == b"WEBP")):
+    if data.startswith(b"\x89PNG\r\n\x1a\n"):
+        complete = data.endswith(b"IEND\xaeB`\x82")
+    elif data.startswith(b"\xff\xd8\xff"):
+        # an end-of-image marker, allowing for padding some encoders add after it
+        complete = b"\xff\xd9" in data[-64:]
+    elif data[:4] == b"RIFF" and data[8:12] == b"WEBP":
+        complete = len(data) >= 8 + int.from_bytes(data[4:8], "little")
+    else:
         raise ValidationError(f"{source} is not a PNG, JPEG or WebP image")
+    if not complete:
+        raise ValidationError(f"{source} looks cut off (the image does not end where it should)",
+                              hint="save or download the image again")
 
 
 async def _download_input(run: _TemplateRun, media_id: str, folder: Path,

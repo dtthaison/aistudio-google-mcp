@@ -20,7 +20,7 @@ EXTRACT_CODE = "Flow.upload({}); Flow.generate.imageLayers({});"
 
 def png(width, height):
     return (b"\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR" + struct.pack(">II", width, height)
-            + b"\x08\x06\x00\x00\x00")
+            + b"\x08\x06\x00\x00\x00" + b"\x00\x00\x00\x00IEND\xaeB`\x82")
 
 
 def data_url(data):
@@ -269,13 +269,25 @@ async def test_layers_reject_non_images_before_chrome(logged_in_profile, tmp_pat
     assert not made
 
 
-@pytest.mark.parametrize("data", [png(8, 8), b"\xff\xd8\xff\xe0", b"RIFF1234WEBPVP8 "])
+@pytest.mark.parametrize("data", [png(8, 8), b"\xff\xd8\xff\xe0\x00\x10\xff\xd9",
+                                  b"RIFF\x04\x00\x00\x00WEBP"])
 async def test_layers_accept_image_signatures_without_extensions(logged_in_profile, tmp_path, data):
     image = tmp_path / "input"
     image.write_bytes(data)
     kw, made = harness(states=[{"ids": []}, {"layers": LAYERS}])
     await flow_layers(logged_in_profile(), image, tmp_path / "out", project=PID, **kw)
     assert ("act", 1, str(image)) in made["session"].calls
+
+
+@pytest.mark.parametrize("data", [png(8, 8)[:-6], b"\xff\xd8\xff\xe0\x00\x10",
+                                  b"RIFF\x40\x00\x00\x00WEBPVP8 "])
+async def test_layers_refuse_a_cut_off_image(logged_in_profile, tmp_path, data):
+    image = tmp_path / "input.png"
+    image.write_bytes(data)
+    kw, made = harness()
+    with pytest.raises(ValidationError, match="cut off"):
+        await flow_layers(logged_in_profile(), image, tmp_path / "out", project=PID, **kw)
+    assert not made
 
 
 @pytest.mark.parametrize(("subject", "style", "message"), [
@@ -578,3 +590,34 @@ async def test_svg_failure_suggests_a_new_project(logged_in_profile, tmp_path, m
                        allow_remix=True, timeout_s=30, **kw)
     assert err.value.hint.startswith("check the tool in Flow. ")
     assert "flow project create" in err.value.hint
+
+
+async def test_a_failed_run_records_zero_credits(logged_in_profile, tmp_path, monkeypatch):
+    import aistudio._app.flow_layer_tools as tools
+
+    async def crashed(run, _prompt, timeout_s, _pause):
+        await run.open(timeout_s)
+        raise BrowserError("could not read the tool's screen")
+
+    monkeypatch.setattr(tools, "_create_svg", crashed)
+    kw, _made = gallery_harness([[]], svg=True, credits=(100, 100))
+    with pytest.raises(BrowserError) as err:
+        await flow_svg(logged_in_profile(), "poster", tmp_path / "out", project=PID,
+                       allow_remix=True, timeout_s=30, **kw)
+    assert err.value.credits_spent == 0
+
+
+async def test_ctrl_c_still_reports_fallen_credits(logged_in_profile, tmp_path, monkeypatch,
+                                                   capsys):
+    import aistudio._app.flow_layer_tools as tools
+
+    async def interrupted(run, _prompt, timeout_s, _pause):
+        await run.open(timeout_s)
+        raise KeyboardInterrupt
+
+    monkeypatch.setattr(tools, "_create_svg", interrupted)
+    kw, _made = gallery_harness([[]], svg=True, credits=(100, 96))
+    with pytest.raises(KeyboardInterrupt):
+        await flow_svg(logged_in_profile(), "poster", tmp_path / "out", project=PID,
+                       allow_remix=True, timeout_s=30, **kw)
+    assert "credits fell by 4" in capsys.readouterr().err
