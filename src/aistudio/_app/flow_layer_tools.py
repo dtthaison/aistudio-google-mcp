@@ -192,9 +192,9 @@ class _TemplateRun:
                 if notes:
                     exc.hint = ". ".join([exc.hint, *notes] if exc.hint else notes)
                 raise
-            if not notes:
-                raise
-            error = ServerError(f"{type(exc).__name__}: {exc}", hint=". ".join(notes))
+            # an unexpected error too: wrap it so the spend log gets the measured credits
+            error = ServerError(f"{type(exc).__name__}: {exc}",
+                                hint=". ".join(notes) if notes else None)
             error.credits_spent = report["credits_spent"]
             raise error from exc
         except BaseException:
@@ -291,6 +291,45 @@ def _media_id(source: Path) -> str:
     return media_id
 
 
+def _jpeg_complete(data: bytes) -> bool:
+    """True when the main JPEG image reaches its end marker.
+
+    Walks the segments by their lengths, so an EXIF thumbnail's own end marker does not count
+    and data appended after the image (Motion Photos) does not matter."""
+    pos = 2  # after Start Of Image
+    while pos + 1 < len(data):
+        if data[pos] != 0xFF:
+            return False
+        marker = data[pos + 1]
+        if marker == 0xFF:  # fill byte
+            pos += 1
+            continue
+        if marker == 0xD9:
+            return True
+        if marker == 0x01 or 0xD0 <= marker <= 0xD8:  # markers without a length
+            pos += 2
+            continue
+        if pos + 4 > len(data):
+            return False
+        end = pos + 2 + int.from_bytes(data[pos + 2:pos + 4], "big")
+        if end > len(data):
+            return False
+        pos = end
+        if marker != 0xDA:
+            continue
+        # entropy-coded data after Start Of Scan: skip stuffed bytes and restart markers
+        while True:
+            pos = data.find(b"\xff", pos)
+            if pos < 0 or pos + 1 >= len(data):
+                return False
+            following = data[pos + 1]
+            if following == 0x00 or 0xD0 <= following <= 0xD7 or following == 0xFF:
+                pos += 1
+                continue
+            break  # a real marker: EOI, or the tables before the next progressive scan
+    return False
+
+
 def _check_layer_input(source: Path) -> None:
     try:
         data = source.read_bytes()
@@ -299,8 +338,7 @@ def _check_layer_input(source: Path) -> None:
     if data.startswith(b"\x89PNG\r\n\x1a\n"):
         complete = data.endswith(b"IEND\xaeB`\x82")
     elif data.startswith(b"\xff\xd8\xff"):
-        # an end-of-image marker, allowing for padding some encoders add after it
-        complete = b"\xff\xd9" in data[-64:]
+        complete = _jpeg_complete(data)
     elif data[:4] == b"RIFF" and data[8:12] == b"WEBP":
         complete = len(data) >= 8 + int.from_bytes(data[4:8], "little")
     else:

@@ -18,6 +18,16 @@ MY_EXTRACT = FlowTool("ee11", "Remix of Image Extract", "Layers", "v1", "mine", 
 EXTRACT_CODE = "Flow.upload({}); Flow.generate.imageLayers({});"
 
 
+def segment(marker, body):
+    return b"\xff" + bytes([marker]) + (len(body) + 2).to_bytes(2, "big") + body
+
+
+# a JPEG whose EXIF block holds a thumbnail with its own end marker, then one scan
+THUMB = b"\xff\xd8" + b"thumb" + b"\xff\xd9"
+JPEG = (b"\xff\xd8" + segment(0xE1, b"Exif\x00\x00" + THUMB) + segment(0xDB, b"\x00" * 4)
+        + segment(0xDA, b"\x01\x01\x00") + b"\x12\xff\x00\x34\xff\xd0\x56" + b"\xff\xd9")
+
+
 def png(width, height):
     return (b"\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR" + struct.pack(">II", width, height)
             + b"\x08\x06\x00\x00\x00" + b"\x00\x00\x00\x00IEND\xaeB`\x82")
@@ -269,7 +279,7 @@ async def test_layers_reject_non_images_before_chrome(logged_in_profile, tmp_pat
     assert not made
 
 
-@pytest.mark.parametrize("data", [png(8, 8), b"\xff\xd8\xff\xe0\x00\x10\xff\xd9",
+@pytest.mark.parametrize("data", [png(8, 8), JPEG,
                                   b"RIFF\x04\x00\x00\x00WEBP"])
 async def test_layers_accept_image_signatures_without_extensions(logged_in_profile, tmp_path, data):
     image = tmp_path / "input"
@@ -279,7 +289,7 @@ async def test_layers_accept_image_signatures_without_extensions(logged_in_profi
     assert ("act", 1, str(image)) in made["session"].calls
 
 
-@pytest.mark.parametrize("data", [png(8, 8)[:-6], b"\xff\xd8\xff\xe0\x00\x10",
+@pytest.mark.parametrize("data", [png(8, 8)[:-6], JPEG[:-2],
                                   b"RIFF\x40\x00\x00\x00WEBPVP8 "])
 async def test_layers_refuse_a_cut_off_image(logged_in_profile, tmp_path, data):
     image = tmp_path / "input.png"
@@ -621,3 +631,15 @@ async def test_ctrl_c_still_reports_fallen_credits(logged_in_profile, tmp_path, 
         await flow_svg(logged_in_profile(), "poster", tmp_path / "out", project=PID,
                        allow_remix=True, timeout_s=30, **kw)
     assert "credits fell by 4" in capsys.readouterr().err
+
+
+def test_jpeg_end_is_found_by_walking_segments():
+    from aistudio._app.flow_layer_tools import _jpeg_complete
+    assert _jpeg_complete(JPEG)
+    assert _jpeg_complete(JPEG + b"\x00" * 200 + b"motion photo video")  # data after the image
+    cut_after_thumbnail = JPEG[:JPEG.index(THUMB) + len(THUMB) + 2]
+    assert not _jpeg_complete(cut_after_thumbnail)  # the thumbnail's end marker is not enough
+    assert not _jpeg_complete(JPEG[:-2])
+    progressive = (JPEG[:-2] + segment(0xC4, b"\x00" * 3) + segment(0xDA, b"\x01") + b"\x07"
+                   + b"\xff\xd9")
+    assert _jpeg_complete(progressive)
