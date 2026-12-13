@@ -652,3 +652,6 @@ def test_png_and_webp_are_checked_chunk_by_chunk():
     assert _webp_complete(b"RIFF\x10\x00\x00\x00WEBPVP8 \x02\x00\x00\x00ab")
     assert not _webp_complete(b"RIFF\x00\x00\x00\x00WEBPVP8 \x00\x10\x00\x00ab")
     assert not _webp_complete(b"RIFF\x04\x00\x00\x00WEBP")
+    vp8x = b"VP8X\x0a\x00\x00\x00" + b"\x00" * 10
+    assert not _webp_complete(b"RIFF\x40\x00\x00\x00WEBP" + vp8x)  # header only, cut off
+    assert not _webp_complete(b"RIFF\x00\x00\x00\x00WEBP" + vp8x)  # no image chunk at all
