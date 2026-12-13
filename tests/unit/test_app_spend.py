@@ -78,6 +78,7 @@ def test_commands_that_never_spend_are_not_logged():
     assert entry(path="flow character voice", params={"style": None},
                  result={"credits_spent": 0}) is None
     assert entry(path="flow tool use", params={"allow_spend": False}, result={}) is None
+    assert entry(path="flow image-edit", params={"list_segments": True}, result={}) is None
 
 
 def test_character_create_voice_style_and_tool_use_with_spend_are_logged():

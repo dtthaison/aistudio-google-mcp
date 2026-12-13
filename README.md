@@ -94,6 +94,7 @@ tracks your working copy. `uv tool uninstall aistudio-py` removes it; your sessi
 | Google Flow Music | `flow music` (make a song on flowmusic.app) | 5 Flow Music credits a song, only with `--max-credits` |
 | Google Flow | `flow tool list/get/export`, `flow tool use` | free (a tool that calls `Flow.generate` needs `--allow-spend`) |
 | Google Flow | `flow tool create/edit` | no credits; a daily limit on tool builds |
+| Google Flow | `flow image-edit` (list, remove, edit, recolor or extract named objects on an image) | `--list` is free; measured 0 credits on Nano Banana 3 (`--max-credits` if Flow quotes > 0) |
 | Google Flow | `flow layers`, `flow sticker`, `flow svg` (Nano Banana 3 templates) | measured 0 credits |
 | Spend log | `spend` | free (reads a local file) |
 | Balances | `usage [--no-flow] [--no-colab]` (every account's Flow credits and Colab compute units) | free (opens each logged-in profile's browser one after another for Flow; never opens a Colab sign-in) |
@@ -136,6 +137,9 @@ aistudio flow media --type video               # media ids in the "aistudio" Flo
 aistudio flow image "a red lighthouse at sunset" -m nano-banana-3 --aspect 21:9 --resolution 2k --thinking high -o lighthouse.png
 aistudio flow image "a glass teapot, transparent background" -m nano-banana-3 --aspect 1:1 -o teapot.png   # RGBA PNG with alpha
 aistudio flow download <image-media-id> --upscale 2k -o lighthouse-2k.png   # 2k is free; 4k/8k need --max-credits
+aistudio flow image-edit <image-media-id> --list               # free: detected object names on the image
+aistudio flow image-edit <image-media-id> --remove Cat --edit "Bicycle=rusty frame" --color "White wall=#10B981" -o edited.jpg
+aistudio flow image-edit <image-media-id> --extract Bicycle -o bicycle.png   # RGBA cut-out (--background-only drops only the background)
 aistudio flow image --prompts-file prompts.jsonl -o shots/   # one prompt per line; 0-credit asks are answered yes
 aistudio flow image --prompts-file prompts.jsonl -o shots/ --start-at 3   # resume a stopped batch at prompt 3
 aistudio flow video "the apple starts rolling" --start-frame apple.jpg --i-have-rights --max-credits 10
@@ -184,6 +188,8 @@ Check `remix_created` in the JSON result. Each command logs its run in `aistudio
 reports a drop in credits even if the run fails.
 
 `flow layers` accepts a local PNG, JPEG or WebP file, or a Flow image media ID.
+Form Fill and Parallax Poster run through `flow tool use` with a recipe; see the aistudio skill
+(`integrations/claude-code/aistudio/SKILL.md`) for the tested steps.
 Keep the project idle during sticker and SVG exports. The commands check for fresh images
 and refuse ambiguous results. SVG Editor can save one layered image or several flat PNGs.
 If the gallery is incomplete at `--timeout`, the error gives the counts and the location

@@ -28,7 +28,8 @@ USD = "usd_estimate"
 
 # Every command that can spend, and the unit its spend is counted in.
 SPENDING_COMMANDS: dict[str, str] = {
-    "flow video": FLOW, "flow image": FLOW, "flow extend": FLOW, "flow edit": FLOW,
+    "flow video": FLOW, "flow image": FLOW, "flow image-edit": FLOW,
+    "flow extend": FLOW, "flow edit": FLOW,
     "flow layers": FLOW, "flow sticker": FLOW, "flow svg": FLOW,
     "flow character create": FLOW, "flow character body": FLOW, "flow character voice": FLOW,
     "flow tool use": FLOW, "flow storyboard": FLOW, "flow music generate": FLOW_MUSIC,
@@ -67,6 +68,8 @@ def _is_attempt(path: str, params: dict[str, Any]) -> bool:
         return bool(params.get("style"))
     if path == "flow tool use":
         return bool(params.get("allow_spend"))
+    if path == "flow image-edit":
+        return not params.get("list_segments")
     return True
 
 

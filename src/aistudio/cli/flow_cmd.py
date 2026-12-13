@@ -31,6 +31,7 @@ from aistudio._app.flow import (
     flow_stitch,
     flow_voices,
 )
+from aistudio._app.flow_image_edit import flow_image_edit
 from aistudio._app.flow_layer_tools import STICKER_STYLES, flow_layers, flow_sticker, flow_svg
 from aistudio._app.flow_music import (
     flow_music,
@@ -547,6 +548,87 @@ def download_cmd(state: CliState, media_id: str, project: str | None, upscale: s
     _finish(asyncio.run(flow_download(state.profile(), media_id, project=project, out=out,
                                       overwrite=force, visible=visible, upscale=upscale,
                                       max_credits=max_credits)), json_output)
+
+
+@flow.command("image-edit")
+@click.argument("media_id")
+@click.option("--project", help="Flow project id or link (default: the 'aistudio' project).")
+@click.option("--list", "list_segments", is_flag=True,
+              help="List the detected object segments on the image and exit (free).")
+@click.option("--remove", "removes", multiple=True, metavar="NAME",
+              help="Remove a named object segment (repeatable).")
+@click.option("--edit", "edits", multiple=True, metavar="NAME=INSTRUCTION",
+              help="Edit a named object segment with an instruction (repeatable).")
+@click.option("--color", "colors", multiple=True, metavar="NAME=#RRGGBB",
+              help="Recolor a named object segment with a hex color (repeatable).")
+@click.option("--extract", "extract", metavar="NAME",
+              help="Extract one named object segment as a new image "
+                   "(exclusive with other edits).")
+@click.option("--background-only", is_flag=True,
+              help="With --extract, pick 'Remove background NB3' instead of 'Extract NB3'.")
+@click.option("-o", "--out", type=click.Path(path_type=Path),
+              help="Output file (default: <new-media-id>.png or .jpg in the current folder).")
+@click.option("--overwrite", "--force", "overwrite", is_flag=True,
+              help="Overwrite the output file if it exists.")
+@click.option("--timeout", type=click.IntRange(1), default=600, show_default=True,
+              help="Seconds to wait for Flow's new image.")
+@click.option("--max-credits", type=click.IntRange(0),
+              help="Spend at most this many credits when Flow's editor quotes above 0.")
+@click.option("--visible", is_flag=True, help="Show the browser window.")
+@json_option
+@click.pass_obj
+@handle_errors
+def image_edit_cmd(
+    state: CliState,
+    media_id: str,
+    project: str | None,
+    list_segments: bool,
+    removes: tuple[str, ...],
+    edits: tuple[str, ...],
+    colors: tuple[str, ...],
+    extract: str | None,
+    background_only: bool,
+    out: Path | None,
+    overwrite: bool,
+    timeout: int,
+    max_credits: int | None,
+    visible: bool,
+    json_output: bool,
+) -> None:
+    """Edit or extract named objects of a Flow image (Nano Banana 3: 0 credits measured)."""
+    state.require_browser()
+    result = asyncio.run(
+        flow_image_edit(
+            state.profile(),
+            media_id,
+            project=project,
+            list_segments=list_segments,
+            removes=list(removes),
+            edits=list(edits),
+            colors=list(colors),
+            extract=extract,
+            background_only=background_only,
+            out=out,
+            overwrite=overwrite,
+            timeout_s=float(timeout),
+            max_credits=max_credits,
+            visible=visible,
+        )
+    )
+
+    def render(data: dict[str, Any]) -> None:
+        if "segments" in data:
+            _print_lines(data["segments"])
+            return
+        stdout.print(
+            f"Wrote {data['path']} (media {data['media_id']}, project {data['project']})",
+            markup=False,
+        )
+        stdout.print(_spent_line(data), markup=False)
+        for warning in data.get("warnings", []):
+            stderr.print(f"Warning: {warning}", markup=False)
+
+    emit(result, json_output=json_output, render=render)
 
 
 @flow.group("character")

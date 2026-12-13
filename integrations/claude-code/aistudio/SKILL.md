@@ -80,6 +80,7 @@ quotes and write each `'` as `'\''`.
 | Flow projects and media ids (free) | `aistudio flow projects --json`, `aistudio flow media [--project P] [--type video\|image\|audio] --json` |
 | New Flow project (free; always a new one) | `aistudio flow project create '<Title>' --json` -> `{"id", "title", "url"}`: the new project's id, then pass it as `--project <id>` |
 | Download Flow media (free, including `--upscale 2k`; `--upscale 4k\|8k` needs `--max-credits`) | `aistudio flow download <media-id> [--upscale 2k \| --upscale 4k\|8k --max-credits <budget>] -o <path> --json` |
+| Edit, recolor, remove or extract named objects in a Flow image (Flow's image editor; `--list` is free, edits and extract measured 0 credits on Nano Banana 3, `--max-credits` required if Flow quotes > 0) | `aistudio flow image-edit <image-media-id> --list --json` to see detected segment names first, then `aistudio flow image-edit <image-media-id> [--remove '<Name>']... [--edit '<Name>=<instruction>']... [--color '<Name>=#RRGGBB']... [-o out.jpg] [--overwrite] [--max-credits N] --json` (combined into one Apply, ~1-1.5 min; Flow returns a JPEG; works on any version of an edited image), or `--extract '<Name>' [--background-only] [-o cutout.png] --json` (an RGBA PNG cut-out of that object, ~1 min; exclusive with remove/edit/color) |
 | Frames (video) and reference images (video or image) | `--start-frame X`, `--end-frame X` (video only), `--ingredient X` (repeatable); X is a media id from `flow media`, or a local image plus `--i-have-rights` |
 | Flow character from a description (Nano Banana 2.1: 0 credits) | `aistudio flow character create '<Name>' '<description>' -o robot.png --json` |
 | Flow character from a photo (free; nothing is generated) | `aistudio flow character create '<Name>' --photo <image media id> --json` (a local file also needs `--i-have-rights`) |
@@ -327,6 +328,23 @@ quotes and write each `'` as `'\''`.
       `'Prompt to edit=<change>' 'Apply prompt edit' '?<text shown when done>' 'Export layer PNG'`.
       "Apply prompt edit", "Upscale and enhance" and "Split" are slow: add a wait step before
       exporting, or the export has the layer before the change.
+    - Form Fill (3D text or an image moulded into a shape, in a material; measured 0 credits,
+      ~105 s): `flow tool use <id> --allow-remix --allow-spend --step-timeout 400 -o <dir>
+      'Text Input=<TEXT>' '<material>' '<aspect>' Generate '?Render complete' --json`. Shapes:
+      Circle, Pill, Rectangle, Square, Triangle, Tomato (or Upload your own); materials:
+      Inflatable Vinyl, Sculpted Clay, Translucent Jelly, Liquid Chrome, Matte Architectural Foam,
+      Custom Material (then `'Custom Material Prompt=<text>'`); aspects 1:1, 3:4, 4:3, 16:9, 9:16.
+      The render (PNG) lands in the project and in `-o`.
+    - Parallax Poster (a poster split into depth layers; measured 0 credits, ~3 min):
+      `flow tool use <id> --allow-remix --allow-spend --step-timeout 500 -o <dir> 'Generate ✦'
+      'Describe it=<poster brief>' '2:3' Generate '@Use poster' 'Use poster' --json` saves the
+      poster and its layer PNGs to the project. The tool reopens on its last poster (then
+      'Generate ✦' is missing: list the controls first). Its video export ("Export", "Video",
+      "Render") needs WebGL, which the ShardX browser lacks ("Error creating WebGL context"); try
+      it only with a local `--visible` browser.
+    - Image Brush, Collage and Blueprint Editor are drawing, arranging and room-planning editors
+      driven by the mouse; no one-command recipe. Use them in Flow, or list their controls with
+      `flow tool use <id> --allow-remix --allow-spend` for single steps.
     - Others in the set (Parallax Poster, Blueprint Editor, Image Brush, Collage, Form Fill) are
       not measured: list their controls first and check `credits_spent` afterwards.
   - For transparent PNGs without a tool, `flow image -m nano-banana-3` with "on a fully
