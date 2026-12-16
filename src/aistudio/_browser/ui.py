@@ -134,6 +134,10 @@ class Ui(Protocol):
 
     async def batch_rpc(self, rpcid: str, args_json: str) -> tuple[int, str]: ...
 
+    async def gemini_rpc(self, rpcid: str, args_json: str) -> tuple[int, str]: ...
+
+    async def evaluate(self, script: str, arg: Any = None) -> Any: ...
+
     async def music_api(self, method: str, path: str, body: Any = None, *,
                         timeout_s: float = 60.0) -> tuple[int, str]: ...
 
@@ -211,6 +215,32 @@ _BATCH_RPC_JS = """async ([rpcid, args]) => {
                                     at: g.SNlM0e || ''});
   const r = await fetch('/_/AiSandboxAngularFrontend/data/batchexecute?' + params, {
     method: 'POST', headers: {'Content-Type': 'application/x-www-form-urlencoded;charset=UTF-8'},
+    body});
+  return [r.status, await r.text()];
+}"""
+
+_GEMINI_RPC_JS = r"""async ([rpcid, args]) => {
+  const g = window.WIZ_global_data || {};
+  let html = null;
+  const wiz = key => {
+    if (g[key] !== undefined && g[key] !== null && g[key] !== '') return String(g[key]);
+    if (html === null) html = document.documentElement ? document.documentElement.innerHTML : '';
+    const m = new RegExp('"' + key + '":"([^"]*)"').exec(html);
+    if (!m) return '';
+    try { return JSON.parse('"' + m[1] + '"'); } catch (e) { return m[1]; }
+  };
+  const reqid = String(10000 + Math.floor(Math.random() * 90000));
+  const params = new URLSearchParams({
+    rpcids: rpcid, 'source-path': location.pathname, bl: wiz('cfb2h'), 'f.sid': wiz('FdrFJe'),
+    hl: 'en', _reqid: reqid, rt: 'c'});
+  const body = new URLSearchParams({'f.req': JSON.stringify([[[rpcid, args, null, 'generic']]]),
+                                    at: wiz('SNlM0e')});
+  const r = await fetch('/_/BardChatUi/data/batchexecute?' + params, {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/x-www-form-urlencoded;charset=UTF-8',
+      'X-Same-Domain': '1',
+    },
     body});
   return [r.status, await r.text()];
 }"""
@@ -542,6 +572,24 @@ class PlaywrightUi:
         reads (as29s carries the links the project list leaves out) and free writes (renames,
         photo characters, stitching). Calls that need reCAPTCHA stay page-driven."""
         return await self._read(lambda: self._page.evaluate(_BATCH_RPC_JS, [rpcid, args_json]))
+
+    async def gemini_rpc(self, rpcid: str, args_json: str) -> tuple[int, str]:
+        """An in-page batchexecute call on gemini.google.com, reading WIZ tokens from
+        ``window.WIZ_global_data`` or the document HTML."""
+        status, text = await self._read(
+            lambda: self._page.evaluate(_GEMINI_RPC_JS, [rpcid, args_json])
+        )
+        return int(status), str(text)
+
+    async def evaluate(self, script: str, arg: Any = None) -> Any:
+        """Run JavaScript in the page (for DOM reads and clicks behind an overlay)."""
+        return await self._read(
+            lambda: (
+                self._page.evaluate(script)
+                if arg is None
+                else self._page.evaluate(script, arg)
+            )
+        )
 
     async def music_api(self, method: str, path: str, body: Any = None, *,
                         timeout_s: float = 60.0) -> tuple[int, str]:

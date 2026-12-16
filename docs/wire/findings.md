@@ -1727,3 +1727,56 @@ made-up bodies of the same shape (`prompt_wire` in `tests/conftest.py`).
   kernel kills, but the tab still died about 100 s into the restore. In a newly created,
   empty project the same command finished in 231 s: a 19.6 MB `scene.svg` with "MOON" as
   live text, 1 gallery image, 0 credits. So the fix is a new project, not more memory.
+- **Gemini app (`gemini.google.com`, live 2026-12-15, Pro account, ShardX browser).**
+  - **Chat is page-driven.** Sending a prompt streams over a WebChannel to
+    `geminiweb-pa.clients6.google.com/v1/processSession` carrying an `Authorization` header, so
+    `aistudio gemini chat` drives the signed-in page (`https://gemini.google.com/app`, where
+    `/agent` redirects to `/app`, or `/app/<hex>` to continue conversation `c_<hex>`). Sign-in is
+    checked via `a[aria-label^="Google Account:"]` (redirects to `accounts.google.com` raise
+    `AuthError` in `ui.goto`). Typing into `div[contenteditable="true"]` ("Enter a prompt for
+    Gemini") and pressing Enter sends the message; the URL moves to `/app/<hex>`, a new
+    `model-response` (`message-content div.markdown`) streams in, and once finished its
+    `message-actions` renders a `"Copy"` button. The CLI waits for `model-response` count to
+    increase, `"Copy"` to appear, and the text to stay unchanged across two ~1 s polls, then reads
+    the exact markdown via `hNvQHb` (falling back to the DOM text with a warning).
+  - **In-page `batchexecute` reads.** `POST /_/BardChatUi/data/batchexecute` requires
+    `X-Same-Domain: 1` and form encoding. In `page.evaluate`, `window.WIZ_global_data` was
+    `undefined` on `gemini.google.com`, while `document.documentElement.innerHTML` holds the WIZ
+    tokens (`"<key>":"([^"]*)"`): `SNlM0e` (`at`), `cfb2h` (`bl`) and `FdrFJe` (`f.sid`), sent
+    with query `rpcids`, `source-path`, `bl`, `f.sid`, `hl=en`, `_reqid` (5 digits), `rt=c` and
+    body `f.req=[[[rpcid, args_json, null, "generic"]]]` + `at`:
+    - `otAQ7b` (`[]`): `inner[15]` lists selectable models (`[0]` id, `[1]` name, `[2]`
+      description, `[11]` label, `[19]` the name the picker shows). `[1]` and `[12]` are not
+      reliable names: Auto has `[12]="Adapts to your needs"`, and 4 Neon has `[1]="Neon"`. The Pro
+      account listed **Auto**, **4 Hydrogen** and **4 Neon**; **4 Carbon** is omitted from
+      `otAQ7b` because it is an Ultra upsell.
+    - `MaZiqc` (`[50, null, [0, null, 1]]`; the web UI asks for 13): `inner[2]` lists
+      conversations newest first as `["c_<hex>", title, null, null, null, [seconds, nanos], ...]`.
+    - `hNvQHb` (`["c_<hex>", 10, null, 1, [0], [4], null, 1]`): `inner[0]` lists turns **newest
+      first**, with `t[0]=["c_<hex>", "r_<hex>"]`, `t[2][0][0]` prompt text,
+      `t[3][0][0][0]="rc_<hex>"`, `t[3][0][0][1][0]` markdown answer, `t[3]` carrying both the
+      shown name (`"4 Hydrogen"`) and model slug (`"gemini-4-hydrogen"`), and
+      `t[4]=[seconds, nanos]` created.
+  - **Model picker and first-run notice.** `[data-test-id="bard-mode-menu-button"]`
+    (`aria-label="Open mode picker, currently 4 Hydrogen"`) opens the menu named by its
+    `aria-controls`, holding `gem-menu-item[role="menuitemradio"]` items (`data-mode-id`,
+    `aria-checked`; texts `"Auto Adapts to your needs"`, `"Everyday help 4 Hydrogen"`,
+    `"Deeper analysis 4 Neon"`, `"Code & complex work 4 Carbon"`) plus `role="menuitem"`
+    `"Thinking level"`. On the Pro account, 4 Carbon had
+    `data-mode-id="upsell_MODE_CATEGORY_ULTRA"` (refused with `ValidationError` before sending).
+    Accounts that never accepted Gemini's first-run dialog show `.interstitial-tos-container`
+    ("Let's get started … Chats help train generative AI … Get started"), which intercepts real
+    mouse clicks; typing + Enter and DOM `element.click()` via `page.evaluate` work with it open,
+    so the CLI never presses `"Get started"` and emits a warning instead.
+  - **What the live runs showed.** A message took 23-43 s end to end (minimized ShardX browser,
+    4 Neon). The model picked with `--model` stays picked for later chats in that profile. The
+    picker button can show a shorter name than the option ("Neon" for "4 Neon"). Right after
+    the answer shows, `hNvQHb` can still end at the previous turn (a follow-up first read back
+    the earlier answer), so the CLI re-reads until the newest turn's prompt is the one it sent.
+    Answers that used code execution carry the code and its output as fenced blocks tagged
+    `python?code_reference&code_event_index=N` and `text?code_stdout&code_event_index=N` before
+    the reply; the CLI drops those blocks. Model slugs in `hNvQHb`: `gemini-4-hydrogen`,
+    `gemini-4-neon`, and `gemini-4-gluon` for a short prompt sent on Auto (a model the picker
+    does not list). A second Pro account listed the same three models; its picker
+    showed no 4 Carbon option at all (no upsell entry), and its picker button rendered a few
+    seconds after the prompt box, so the CLI waits up to 15 s for it.
