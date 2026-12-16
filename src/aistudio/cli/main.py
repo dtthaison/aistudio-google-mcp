@@ -13,6 +13,7 @@ from aistudio.cli import (
     colab_cmd,
     dev_cmd,
     flow_cmd,
+    gemini_cmd,
     generate_cmd,
     models_cmd,
     profile_cmd,
@@ -63,6 +64,7 @@ cli.add_command(flow_cmd.flow)
 cli.add_command(spend_cmd.spend)
 cli.add_command(colab_cmd.colab)
 cli.add_command(usage_cmd.usage)
+cli.add_command(gemini_cmd.gemini)
 
 
 def main() -> None:

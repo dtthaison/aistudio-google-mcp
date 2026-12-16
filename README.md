@@ -99,6 +99,7 @@ tracks your working copy. `uv tool uninstall aistudio-py` removes it; your sessi
 | Spend log | `spend` | free (reads a local file) |
 | Balances | `usage [--no-flow] [--no-colab]` (every account's Flow credits and Colab compute units) | free (opens each logged-in profile's browser one after another for Flow; never opens a Colab sign-in) |
 | Accounts | `login`, `auth check/logout`, `profile create/list/switch/delete` | free |
+| Gemini app | `gemini chat/models/chats/get` (chat with gemini.google.com) | no credits; your Gemini app daily limits |
 | Google Colab | `colab ...` (Google's Colab CLI, one account per profile) | free; `new` and `run` start a VM that uses compute units, only with `--allow-spend` |
 
 ```sh
@@ -316,6 +317,29 @@ session list (`~/.config/colab-cli/sessions-<account>.json`), the same layout as
 wrapper. `new` and `run` start a VM that uses compute units, so they need `--allow-spend`
 before the Colab command.
 
+### Gemini app
+
+`aistudio gemini` drives the [Gemini web app](https://gemini.google.com) through your profile's
+signed-in browser — no Gemini API key and no Flow credits (it uses your Gemini app's own daily
+limits, and conversations stay in your Gemini history):
+
+```sh
+aistudio gemini chat "Explain WebSockets in three sentences"
+aistudio gemini chat --prompt-file prompt.txt --model neon
+aistudio gemini chat "Give one short code example" --chat c_cc31a325c61f6967
+aistudio gemini models                         # models this account can pick (free)
+aistudio gemini chats --search websocket       # your conversations, newest first (free)
+aistudio gemini get c_cc31a325c61f6967         # one conversation's turns, oldest first (free)
+```
+
+- `--model` matches case-insensitively by name or a unique prefix/substring (`auto`, `hydrogen`,
+  `neon`, `carbon`; omitted keeps the model currently chosen on the page). Models gated behind a
+  higher Gemini plan are refused before anything is sent.
+- `--chat` accepts `c_<hex>`, bare `<hex>`, or a `https://gemini.google.com/app/<hex>` URL.
+- If the account has not accepted Gemini's first-run notice, aistudio leaves it untouched (never
+  accepting Google's terms for you) and prints a warning so you can open `gemini.google.com` and
+  decide yourself.
+
 ### A whole scene from one file
 
 `flow storyboard` runs the recipe for a Flow scene (a character and a setting that stay the
@@ -401,9 +425,9 @@ takes no extra ingredients (not measured). New characters have no voice: set one
   .mp3, .wav, .m4a, .flac, .ogg/.opus, .aac and .aiff, and audio-only .mp4/.webm up to 50 MB.
 - **Flow results** go to a Flow project named "aistudio" unless you pass `--project`, and your
   Flow default settings are restored after each run.
-- **Not offered:** chatting with a model and Imagen (they need a Gemini API key or refuse this
-  kind of session), video in AI Studio (Veo there needs a paid upgrade, so video goes through
-  Flow), and Flow avatars.
+- **Not offered:** chatting through a Gemini API key (use `aistudio gemini chat` for the Gemini
+  web app) and Imagen (it refuses this kind of session), video in AI Studio (Veo there needs a
+  paid upgrade, so video goes through Flow), and Flow avatars.
 - **Flow Music** (flowmusic.app) is its own site with its own credits. `flow music` uses its
   Compose panel's request: one song per run (about 3 minutes unless `--length`), saved as .m4a
   (or `--wav`). It signs in with your Google account the first time, and the song also stays in

@@ -109,7 +109,8 @@ class FakeUi:
 
     def __init__(self, responses=None, labels=None, visible=None, record_pauses=False,
                  texts=None, checks=None, inner=None, url="https://flow.google.com/",
-                 missing=(), enabled=None, disabled=None, texts_shown=None):
+                 missing=(), enabled=None, disabled=None, texts_shown=None,
+                 gemini_responses=None, evaluations=None, on_evaluate=None):
         self.ops = []
         self.waits = []  # (method, timeout_s) of every ResponseLog.next
         self._record_pauses = record_pauses
@@ -119,6 +120,9 @@ class FakeUi:
         self.url = url
         self._missing = set(missing)
         self._responses = {k: list(v) for k, v in (responses or {}).items()}
+        self._gemini_responses = {k: list(v) for k, v in (gemini_responses or {}).items()}
+        self._evaluations = list(evaluations or [])
+        self._on_evaluate = on_evaluate
         self._labels = {k: list(v) for k, v in (labels or {}).items()}
         self._visible = {k: list(v) for k, v in (visible or {}).items()}
         self._enabled = {k: list(v) for k, v in (enabled or {}).items()}
@@ -236,6 +240,20 @@ class FakeUi:
         queue = self._responses.get(rpcid) or []
         response = queue.pop(0) if queue else None
         return (response.status, response.text) if response else (404, "")
+
+    async def gemini_rpc(self, rpcid, args_json):
+        self.ops.append(("gemini_rpc", rpcid, args_json))
+        queue = self._gemini_responses.get(rpcid) or self._responses.get(rpcid) or []
+        response = queue.pop(0) if queue else None
+        if isinstance(response, tuple):
+            return response
+        return (response.status, response.text) if response else (404, "")
+
+    async def evaluate(self, script, arg=None):
+        self.ops.append(("evaluate", script, arg))
+        if self._on_evaluate is not None:
+            return self._on_evaluate(script, arg)
+        return self._evaluations.pop(0) if self._evaluations else None
 
     async def music_api(self, method, path, body=None, *, timeout_s=60.0):
         self.ops.append(("music_api", method, path, body))
