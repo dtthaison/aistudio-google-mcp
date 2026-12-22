@@ -157,6 +157,12 @@ async def generate_image(profile: Profile, prompt: str, *, model: str = DEFAULT_
 
 async def generate_music(profile: Profile, prompt: str, *, model: str = DEFAULT_MUSIC_MODEL,
                          **options: Any) -> dict[str, Any]:
+    if model.strip().removeprefix("models/").lower().startswith("lyria-4"):
+        # Its page sends CreateInteractionStream, whose reply is not known yet: a live run used
+        # the quota and got no file (findings, 2026-12-22).
+        raise ValidationError("aistudio cannot save a Lyria 4 song yet; nothing was sent",
+                              hint="use -m lyria-3.5 for a full song, or make it at "
+                                   "https://aistudio.google.com/new_music?model=lyria-4")
     return await _generate_media(profile, prompt, model=model, page_class=MusicPage,
                                  part_kind="audio", name="music", command="generate music",
                                  what="a music model", hint=_MUSIC_HINT, **options)

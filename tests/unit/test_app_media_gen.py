@@ -703,3 +703,14 @@ def test_other_scripts_sentence_ends_split_lines():
     segment = {"speaker": None, "start": 0.0, "end": 3.0, "text": "नमस्ते। धन्यवाद। كيف حالك؟",
                "words": words}
     assert len(transcript_lines([segment])) == 3
+
+
+@pytest.mark.parametrize("model", ["lyria-4", "models/lyria-4", "Lyria-4-preview"])
+async def test_lyria_4_is_refused_before_anything_is_sent(logged_in_profile, model):
+    # Live 2026-12-22: a run used the quota, and the reply came through a call aistudio cannot read.
+    def never(*_args, **_kwargs):
+        raise AssertionError("opened something")
+
+    with pytest.raises(ValidationError, match="nothing was sent"):
+        await generate_music(logged_in_profile(), "lofi", model=model, client_factory=never,
+                             browser=never)

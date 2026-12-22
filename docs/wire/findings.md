@@ -1801,6 +1801,11 @@ made-up bodies of the same shape (`prompt_wire` in `tests/conftest.py`).
   "Generate Ctrl"; there is also "Add audio to the prompt" (not driven by the CLI). Lyria 3 Clip
   and 3.5 keep the old layout (a "Describe the music…" button first). On an account without a
   plan, Lyria pages show the heading "Unlock Lyria …" and no way to generate.
+  **Generate sends `CreateInteractionStream`, not `GenerateContent`** (read with every POST after
+  the click blocked): `[1, null, null, [null x17, [3], null, null, null, ["models/lyria-4"],
+  null x8, [[[[[[["<prompt>"]]]]]]]], "!<token>", …]`. One real run waited 300 s for
+  `GenerateContent` and returned nothing; the song was not in the saved prompts. The reply's shape
+  is not known, so `generate music` refuses `lyria-4` before sending.
 - **Gemini Transcribe 1** (`gemini-transcribe-1`) opens the same page and switches as
   `gemini-3.5-transcribe`, but with "Speaker labels" off. Both have a "Primary language" choice.
 - **Gemini app.** On a Pro account the picker is Auto, **Helium** and **Neon**: Helium took over
