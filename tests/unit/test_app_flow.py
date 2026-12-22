@@ -942,3 +942,20 @@ async def test_a_priced_chat_question_over_budget_is_declined(logged_in_profile,
                             duration=8, max_credits=5, out=tmp_path / "a.mp4", **kw)
     assert ("reject",) in pages[0].calls
     assert not any(c[0] == "chat yes" for c in pages[0].calls)
+
+
+@pytest.mark.parametrize("named, approved", [("at 360p resolution, ", True), ("", False)])
+async def test_a_360p_clip_is_approved_only_when_the_plan_names_360p(
+        logged_in_profile, tmp_path, named, approved):
+    # The message is the only place the resolution is set: an ignored 360p costs three times more.
+    kw, pages, _ = harness(turn=AgentTurn(
+        f"a video using Omni 1.2 Flash, {named}costing 8 credits?", Quote(1, "video", 8)))
+    run = flow_generate(logged_in_profile(), "video", "an apple", model="omni-1.2-flash",
+                        duration=8, resolution="360p", max_credits=24, out=tmp_path / "a.mp4",
+                        **kw)
+    if approved:
+        await run
+    else:
+        with pytest.raises(PlanMismatchError):
+            await run
+    assert any(c[0] == "approve" for c in pages[0].calls) is approved

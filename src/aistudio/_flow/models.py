@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import enum
+import re
 from dataclasses import dataclass
 
 from aistudio._flow.rows import Plan, Quote
@@ -170,6 +171,15 @@ class Expect:
     count: int
     model: str | None  # a label; None when the person did not ask for one
     seconds: int | None
+
+
+def resolution_problem(text: str, wanted: str) -> str | None:
+    """What is wrong when Flow's plan does not name the video resolution asked for. The message
+    is the only place it is set, and an ignored 360p would cost three times as much."""
+    named = set(re.findall(r"\b\d{3,4}p\b", text.lower()))
+    if named - {wanted} or (wanted == "360p" and not named):
+        return f"resolution: expected {wanted}, planned {', '.join(sorted(named)) or 'none named'}"
+    return None
 
 
 def decide(quote: Quote, plan: Plan, expect: Expect,

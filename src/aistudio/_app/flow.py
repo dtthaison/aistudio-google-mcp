@@ -30,6 +30,7 @@ from aistudio._flow.models import (
     instruction,
     label_to_id,
     model_by_label,
+    resolution_problem,
 )
 from aistudio._flow.page import (
     EXTEND_MAX_S,
@@ -317,6 +318,11 @@ async def flow_generate(
                     source = {"quote_source": "chat"}
                     warnings.append(CHAT_QUOTE_NOTE)
                 decision, wrong = decide(turn.quote, parse_plan(turn.text), expect, max_credits)
+                if kind == "video" and resolution is not None and (
+                        problem := resolution_problem(turn.text, resolution)):
+                    wrong.append(problem)
+                    if decision is Decision.APPROVE:
+                        decision = Decision.REJECT_MISMATCH
                 if kind == "image" and turn.chat_ask is not None:
                     if problem := _chat_ask_problem(turn.chat_ask, wanted):
                         wrong.append(problem)

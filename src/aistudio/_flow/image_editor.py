@@ -8,7 +8,7 @@ from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from typing import Any, Literal
 
-from aistudio._flow.page import PROJECT_URL
+from aistudio._flow.page import PAGE_READY_S, PROJECT_URL
 from aistudio.exceptions import BrowserError, ValidationError
 
 SEGMENT_TIMEOUT_S = 45.0
@@ -287,7 +287,7 @@ class ImageEditor:
         if version is None or versions < 2 or version == versions - 1:
             return
         tiles: list[Any] = []
-        deadline = self._now() + CONTROL_WAIT_S
+        deadline = self._now() + PAGE_READY_S  # the page was only just opened
         while True:
             tiles = list(await self._eval(HISTORY_TILES) or [])
             if len(tiles) >= versions or self._now() >= deadline:

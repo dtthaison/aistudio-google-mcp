@@ -448,8 +448,17 @@ class FlowPage:
             raise NotFoundError(f"Flow project {project_id} did not open (landed elsewhere)",
                                 hint="check the id, or leave out --project")
 
+    async def _button_ready(self, name: str | re.Pattern[str], *, exact: bool = False) -> None:
+        """Wait for a page's own button after opening the page: a slow one shows it late. When it
+        never comes, the caller's click reports it."""
+        for _ in range(int(PAGE_READY_S * 2)):
+            if await self._ui.visible("button", name, exact=exact):
+                return
+            await self._ui.pause(500)
+
     async def create_project(self, title: str) -> str:
         await self._ui.goto(HOME_URL)
+        await self._button_ready(NEW_PROJECT)
         await self._ui.activate("button", NEW_PROJECT)
         project_id = None
         for _ in range(60):
@@ -1056,6 +1065,7 @@ class FlowPage:
     async def download_upscaled(self, project_id: str, media_id: str, upscale: str) -> bytes:
         """Select the upscale item in "Download media" and decode Flow's ``SPrCad`` reply."""
         await self._ui.goto(f"{PROJECT_URL.format(id=project_id)}/edit/{media_id}")
+        await self._button_ready(DOWNLOAD_MEDIA, exact=True)
         if not self._ui.current_url().split("?", 1)[0].endswith(f"/edit/{media_id}"):
             raise BrowserError("Flow opened a different image; nothing was upscaled")
         await self._ui.click("button", DOWNLOAD_MEDIA, exact=True)
@@ -1739,6 +1749,7 @@ class FlowPage:
                                         "and this account has none",
                                         hint="make one: aistudio flow project create TITLE")
                 await self._ui.goto(PROJECT_URL.format(id=found[0].id))
+                await self._button_ready(ACCOUNT, exact=True)
         await self._ui.activate("button", ACCOUNT, exact=True)
         match = None
         for _ in range(CREDIT_POLLS):  # the menu can open before it shows the count (live)

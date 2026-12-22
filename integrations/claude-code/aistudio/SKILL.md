@@ -78,7 +78,7 @@ quotes and write each `'` as `'\''`.
 | Flow Music library (free; minimized Chrome): your songs with id, title, created, seconds, status (`done`, `in_progress`, `failed`) and `has_lyrics` | `aistudio flow music list [--search T] --json` |
 | One Flow Music song's prompt and lyrics (free) | `aistudio flow music get <song-id> --json` |
 | Download a Flow Music song that already exists (free; never overwrites without `--force`; .m4a, or .wav with `--wav`) | `aistudio flow music download <song-id> [-o song.m4a] [--wav] [--force] --json` |
-| Flow video quote, or a 0-credit Flow image (`nano-banana-3`, `nano-banana-2.1`; `nano-banana-pro` is retired on `flow image`, and `nano-banana-2-lite` is not usable there because Flow saves 2.1 instead) | `aistudio flow video\|image --prompt-file <file> [-m MODEL] [--aspect A] [--count N] [--duration S] [--resolution 1k\|2k] [--thinking low\|medium\|high] [--upscale 2k] --json` |
+| Flow video quote, or a 0-credit Flow image (`nano-banana-3`, `nano-banana-2.1`; `nano-banana-pro` is retired on `flow image`, and `nano-banana-2-lite` is not usable there because Flow saves 2.1 instead) | `aistudio flow video\|image --prompt-file <file> [-m MODEL] [--aspect A] [--count N] [--duration S] [--resolution 1k\|2k (image) or 360p\|720p (video, Omni 1.2 Flash)] [--thinking low\|medium\|high] [--upscale 2k] --json` |
 | Flow video / image, paid or 4k/8k-upscaled (spends Flow credits) | the same command plus `[--upscale 4k\|8k] --max-credits <budget>` and `-o <path>` |
 | Many Flow images from a file of prompts (**0-credit models make every one in one run**) | `aistudio flow image --prompts-file <prompts.jsonl> -o <existing folder> [-m MODEL] [--aspect A] [--count N] [--resolution 1k\|2k] [--thinking low\|medium\|high] [--upscale 2k\|4k\|8k] [--character X] [--ingredient <media id>] [--max-credits <budget>] [--start-at N] --json`; see "Flow image batches" below |
 | Flow projects and media ids (free) | `aistudio flow projects --json`, `aistudio flow media [--project P] [--type video\|image\|audio] --json` |
@@ -96,7 +96,7 @@ quotes and write each `'` as `'\''`.
 | Character portrait model / full body (0 credits measured) | `aistudio flow character create '<Name>' '<description>' -m nano-banana-pro\|nano-banana-2-lite --json`, `aistudio flow character body <id> '<prompt>' -o body.png --json`, or a project image as the body (free): `aistudio flow character body <id> --media <media_id> --json`. Either is `done` only once Flow lists it as the character's body |
 | Character voices: list, set, remove (free) | `aistudio flow character voices [--search TEXT] --json` (Flow's 30 presets and the project's custom voices), `aistudio flow character voice <id> <preset or custom voice name or media id> --json`, `aistudio flow character voice <id> --clear --json`; `flow character list` shows each character's `voice` |
 | New custom voice for a character (0 credits measured) | `aistudio flow character voice <id> <preset> --style '<performance style>' [--voice-name '<Name>'] --json`: Flow saves a sample of the preset spoken in that style as a project voice, then gives it to the character |
-| Edit a Flow clip (Omni 1.1 Flash, 8-second clips: **20 credits, no quote from Flow**) | `aistudio flow edit <media-id> '<instruction>' --max-credits 20 -o out.mp4 --json` |
+| Edit a Flow clip (no quote from Flow; **refused since Flow moved edits to Omni 1.2 Flash**, whose price is not measured; nothing is spent) | `aistudio flow edit <media-id> '<instruction>' --max-credits 20 -o out.mp4 --json` |
 | Extend a Flow video (Omni Extend: 3 credits a second, 3 to 10 s; quote shown by Flow's own box) | `aistudio flow extend <media-id> '<what happens next>' --duration 4 --json` (quote only), then the same with `--max-credits <quote> -o next.mp4` |
 | Flow Tools: list, read, save the code (free) | `aistudio flow tool list [--kind mine\|template\|community] [--search TEXT] --json`, `aistudio flow tool get <id> --json`, `aistudio flow tool export <id> <empty folder> --json` |
 | Build or change a Flow Tool (no credits; a daily limit on builds) | `aistudio flow tool create --prompt-file <file> --json`, `aistudio flow tool edit <id> --prompt-file <file> --json` |
@@ -112,7 +112,8 @@ quotes and write each `'` as `'\''`.
 - `--image` and `transcribe` upload the file to the user's Google Drive (AI Studio's folder):
   say so when the file is private. `--vocabulary` turns timestamps and speaker labels off
   (AI Studio cannot combine them); pass brand or person names there, or they may be dropped.
-  Without it, AI Studio's defaults return `segments` with speakers and word times (the `-o`
+  Without it, AI Studio's defaults return `segments` with word times and speakers (`gemini-transcribe-1`
+  leaves speakers off: add `--diarize`) (the `-o`
   file has one timed line per sentence). A long
   recording may need `--timeout`; a transcript cut off at the output limit comes with a warning.
   Audio may be .mp3, .wav, .m4a, .flac, .ogg/.opus, .aac or .aiff, or audio-only .mp4/.webm up
@@ -246,8 +247,9 @@ quotes and write each `'` as `'\''`.
   extension adds the length you asked for (`--duration 3..10`; the old Veo Extend added 7–8 s).
   Only the last clip of a scene can be extended.
 - Stitch trims are whole seconds (`<id>@2-5`).
-- `flow edit` costs 20 credits with no quote: ask the user before passing `--max-credits 20`.
-  Only 8-second Veo 3.1 Lite clips have a measured price.
+- `flow edit` has no quote from Flow, so it runs only at a measured price. Flow now edits with
+  Omni 1.2 Flash, which has none yet: the command refuses with `VALIDATION_ERROR` and spends
+  nothing.
 - Since 2026-11-11 Flow's Extend is Omni Extend (Omni 1.2 Flash, from the "+" on a clip's tail,
   for Omni and Veo clips alike). Its box shows "Generating will use N credits" before Start; `flow
   extend` reads that number (`"quote_source": "page"`). Without `--max-credits` it sends nothing
@@ -397,7 +399,7 @@ fractional trims, duplicate character names); relay them and fix the file, nothi
 1. Run it with no flags: spends nothing, makes nothing. The result has `status: "quoted"`,
    `shots[]` (steps, `quote`, `quote_basis`) and `quote.credits`, the total for the clips still to
    make. One Flow quote is asked per model, length and aspect (without attachments); extensions
-   use the measured 10 credits (`quote_basis: "table"`).
+   are 3 credits a second (`quote_basis: "table"`).
 2. Optional: `--keyframes` also creates the characters, plates and keyframes (Nano Banana 2.1, 0
    credits, but they do generate in the project and count toward Flow's rate limit). Look at the
    images in `<file>.assets/`; to redo one, change its keyframe prompt and run `--keyframes`
@@ -418,7 +420,7 @@ extra ingredients (not measured); an extension is Omni Extend (Omni 1.2 Flash): 
 default 4) at 3 credits a second and takes no frames or characters; a clip's quote is checked again when it is made and a higher one is refused.
 The manual steps below are what it does.
 
-A **clip** is one generation (4–10 s, 8 s on Veo 3.1 Lite). A **scene** is Flow's timeline of
+A **clip** is one generation (3–15 s on Omni 1.2 Flash; 4, 6 or 8 s on Veo 3.1 Lite). A **scene** is Flow's timeline of
 clips: `flow extend` adds a clip to the same scene, and `flow scene stitch` joins clips into a new
 one. Flow keeps nothing between generations except what you attach, so consistency comes from
 fixed inputs, not from Flow remembering.

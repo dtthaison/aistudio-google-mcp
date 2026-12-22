@@ -19,14 +19,14 @@ from typing import Any
 from urllib.parse import quote
 
 from aistudio._browser.ui import CapturedResponse, ResponseLog, Ui
-from aistudio.exceptions import BrowserError, ValidationError
+from aistudio.exceptions import BrowserError, ValidationError, WindowClosedError
 
 CHAT_URL = "https://aistudio.google.com/prompts/new_chat?model={model}"
 GENERATE_METHOD = "GenerateContent"
 IMAGE_PROMPT = "Enter a prompt"
 MUSIC_EDITOR = re.compile(r"^Describe the music")
 MUSIC_PROMPT = "Prompt input"
-GENERATE = re.compile(r"^Generate(\s+(Ctrl|⌘|keyboard_).*)?$")  # Lyria 4's reads "Generate Ctrl"
+GENERATE = re.compile(r"^Generate(\s+(Ctrl|⌘|↵|keyboard_).*)?$")  # Lyria 4's reads "Generate Ctrl"
 PLAN_LOCK = re.compile(r"^Unlock Lyria")  # the heading an account without a Google AI plan gets
 MUSIC_POLLS = 60
 MUSIC_POLL_MS = 500
@@ -38,7 +38,7 @@ REMOVE_MEDIA = "Remove media"  # one chip per attached file
 RIGHTS_AGREE = re.compile(r"^(Agree to the copyright acknowledgement|Acknowledge)$")
 RIGHTS_HINT = ("pass --i-have-rights if you have the necessary rights to the file, or answer "
                "AI Studio once yourself with --visible; nothing was generated")
-TRANSCRIBE = re.compile(r"^Transcribe(\s+(Ctrl|⌘|keyboard_).*)?$")
+TRANSCRIBE = re.compile(r"^Transcribe(\s+(Ctrl|⌘|↵|keyboard_).*)?$")
 # Sent with these types (live: as video/* the page took neither; as audio both transcribed)
 AUDIO_TYPES = {".mp4": "audio/mp4", ".webm": "audio/webm"}
 # Relabelled files go as one in-memory upload, and Playwright refuses buffers over 50 MB
@@ -131,14 +131,23 @@ class MusicPage:
     async def open(self, model_id: str) -> None:
         await self._ui.goto(_url(model_id))  # redirects to the music page
         for _ in range(MUSIC_POLLS):
-            if await self._ui.visible("heading", PLAN_LOCK):
+            try:
+                locked = await self._ui.visible("heading", PLAN_LOCK)
+                boxed = await self._ui.visible("textbox", MUSIC_EDITOR)
+                button = await self._ui.visible("button", MUSIC_EDITOR)
+            except WindowClosedError:
+                raise
+            except BrowserError:  # read in the middle of the redirect
+                await self._ui.pause(MUSIC_POLL_MS)
+                continue
+            if locked:
                 raise ValidationError(f"AI Studio offers {model_id} only with a Google AI plan "
                                       "(or an API key); nothing was generated",
                                       hint="use a profile whose Google account has a plan")
-            if await self._ui.visible("textbox", MUSIC_EDITOR):  # Lyria 4: the box is there
+            if boxed:  # Lyria 4: the box is there
                 self._prompt = MUSIC_EDITOR
                 return
-            if await self._ui.visible("button", MUSIC_EDITOR):
+            if button:
                 break
             await self._ui.pause(MUSIC_POLL_MS)
         await self._ui.click("button", MUSIC_EDITOR)  # reveals the prompt box

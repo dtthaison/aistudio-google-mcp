@@ -146,7 +146,7 @@ aistudio flow image --prompts-file prompts.jsonl -o shots/ --start-at 3   # resu
 aistudio flow video "the apple starts rolling" --start-frame apple.jpg --i-have-rights --max-credits 10
 aistudio flow extend <media-id> "the apple rolls off the table"          # Omni Extend: shows Flow's quote, sends nothing
 aistudio flow extend <media-id> "the apple rolls off the table" --duration 4 --max-credits 12 -o next.mp4   # 3 credits a second, 3 to 10 s
-aistudio flow edit <media-id> "make it black and white" --max-credits 20 -o bw.mp4
+aistudio flow edit <media-id> "make it black and white" --max-credits 20 -o bw.mp4   # refused for now: Omni 1.2 Flash edits have no measured price
 aistudio flow character create Robo "a friendly cartoon robot with round blue eyes" -o robot.png
 aistudio flow character create Apple --photo <image-media-id>   # free: the photo becomes the character
 aistudio flow character list
@@ -372,8 +372,8 @@ crash), the shot is blocked until you look in Flow and run again with
 
 Limits: the quote is Flow's for the model, length and aspect without the attachments (a clip
 with or without frames and characters was 10 credits on Veo 3.1 Lite when measured); a clip's
-real quote is checked again when it is made and a higher one is refused. An extension adds
-7-8 seconds, always on Veo 3.1 Lite, and takes no frames or characters. A start-frame clip
+real quote is checked again when it is made and a higher one is refused. An extension
+(Omni Extend) adds 3 to 10 seconds at 3 credits a second and takes no frames or characters. A start-frame clip
 takes no extra ingredients (not measured). New characters have no voice: set one first with
 `flow character voice`. Local images are never uploaded from a storyboard (that needs
 `--i-have-rights`, which only you can give): use media ids.

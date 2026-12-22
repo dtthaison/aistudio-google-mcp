@@ -11,6 +11,7 @@ from aistudio._flow.models import (
     find_model,
     instruction,
     label_to_id,
+    resolution_problem,
 )
 from aistudio._flow.rows import Plan, Quote
 from aistudio.exceptions import ValidationError
@@ -195,3 +196,12 @@ def test_measured_prices():
     for action, label in (("character", "Nano Banana 3"), ("body", "Nano Banana Pro")):
         with pytest.raises(ValidationError):
             check_direct_spend(action, label, 100)
+
+
+def test_a_plan_at_another_video_resolution_is_a_mismatch():
+    plan = "a video using Omni 1.2 Flash, at 360p resolution. costing 8 credits?"
+    assert resolution_problem(plan, "360p") is None
+    assert "planned 360p" in (resolution_problem(plan, "720p") or "")
+    silent = "a video using Omni 1.2 Flash, costing 24 credits?"
+    assert "none named" in (resolution_problem(silent, "360p") or "")
+    assert resolution_problem(silent, "720p") is None  # 720p is Flow's own default
