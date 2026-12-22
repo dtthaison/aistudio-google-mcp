@@ -173,7 +173,9 @@ VOICE_NAME = 'input[placeholder="Enter voice name"]'  # shown once a style is ty
 SAVE_VOICE = "Save new voice"
 VOICE_FIELD = "entity_info.character_info.audio_references"
 VOICE_SAVE_TIMEOUT_S = 120.0  # live: the sample took about 30 s
-EDIT_MODEL_KEY = "abra_edit"  # the model key of a clip an Omni edit makes (live)
+EDIT_MODEL_KEYS = re.compile(r"_edit$")  # a clip an Omni edit makes: abra_edit, since December
+# 2026 macaron_cookie_edit (live); the prefix changes with the model
+FOLLOW_ASK_S = 20.0  # ask Flow for the job this often when the page itself does not
 # The clip editor's own box: "Describe how to edit this video… add pen_magic Omni 1.1 Flash →"
 _EDIT_MODEL = re.compile(r"Describe how to edit this video…\s+(?:add\s+)?(?:pen_magic\s+)?"
                          r"(.+?)\s+arrow_forward")
@@ -1310,7 +1312,7 @@ class FlowPage:
             self.started = True
             await self._ui.click("button", START, exact=True, nth=-1)
             return await self._follow(log, 1, timeout_s, "video", since, exclude=known,
-                                      model_key=EDIT_MODEL_KEY)
+                                      model_key=EDIT_MODEL_KEYS)
 
     async def _open_character_page(self, project_id: str, character_id: str) -> None:
         await self._ui.goto(f"{PROJECT_URL.format(id=project_id)}/character/{character_id}")
@@ -1768,15 +1770,39 @@ class FlowPage:
     async def _follow(self, log: ResponseLog, count: int, timeout_s: float, kind: str,
                       since: float, only: set[str] | None = None,
                       exclude: set[str] | frozenset[str] = frozenset(),
-                      model_key: str | None = None,
+                      model_key: re.Pattern[str] | None = None,
                       error_tiles: int | None = None) -> FlowOutcome:
         """Follow only media created by this job: the reused project lists older media too.
 
         ``error_tiles``: the chat's "Failed" cards before Approve; a new one ends the follow
-        (live: a job failed with no status-4 poll aistudio could tie to it)."""
+        (live: a job failed with no status-4 poll aistudio could tie to it).
+
+        The page's own polls are read first. They can stop, or never carry the clip's link (live
+        2026-12-22: two finished clips were waited for until the time limit), so every
+        ``FOLLOW_ASK_S`` aistudio asks Flow for the job itself (free)."""
         seen: dict[str, FlowMedia] = {}
         credits = None
+
+        def take(media: FlowMedia) -> None:
+            if media.media_id in exclude:
+                return  # existed before Start (e.g. the clip being edited)
+            if model_key and media.model_key and not model_key.search(media.model_key):
+                return  # another kind of job, not this one
+            if only is not None:
+                if media.media_id not in only:
+                    return  # Flow named this job's media: nothing else counts
+            elif media.media_id not in seen and (
+                    media.created is None or media.created < since - CREATED_SLACK_S):
+                return  # older media in the project, not this job
+            old = seen.get(media.media_id)
+            seen[media.media_id] = _merge(old, media) if old else media
+            if media.media_id not in self.paid_media:
+                self.paid_media.append(media.media_id)
+            # Statuses other than done mean "not finished" here: Flow also reports
+            # queued (6) before running (2), so only the deadline ends the wait.
+
         deadline = self._now() + timeout_s
+        ask_at = self._now() + FOLLOW_ASK_S
         while self._now() < deadline:
             for method in MEDIA_METHODS:
                 response = await log.next(method, timeout_s=self._poll_s)
@@ -1786,22 +1812,11 @@ class FlowPage:
                 if method == "jwpduf" and credits_left(payload) is not None:
                     credits = credits_left(payload)
                 for media in media_records(method, payload):
-                    if media.media_id in exclude:
-                        continue  # existed before Start (e.g. the clip being edited)
-                    if model_key and media.model_key and media.model_key != model_key:
-                        continue  # another kind of job, not this one
-                    if only is not None:
-                        if media.media_id not in only:
-                            continue  # Flow named this job's media: nothing else counts
-                    elif media.media_id not in seen and (
-                            media.created is None or media.created < since - CREATED_SLACK_S):
-                        continue  # older media in the project, not this job
-                    old = seen.get(media.media_id)
-                    seen[media.media_id] = _merge(old, media) if old else media
-                    if media.media_id not in self.paid_media:
-                        self.paid_media.append(media.media_id)
-                    # Statuses other than done mean "not finished" here: Flow also reports
-                    # queued (6) before running (2), so only the deadline ends the wait.
+                    take(media)
+            if self._now() >= ask_at:
+                for media in await self._ask_for_job(seen, count, kind, only):
+                    take(media)
+                ask_at = self._now() + FOLLOW_ASK_S
             ready = [m for m in seen.values()
                      if m.status == _DONE and (m.video_url if kind == "video" else m.image_url)]
             failed = [m for m in seen.values() if m.status == _FAILED]
@@ -1815,6 +1830,33 @@ class FlowPage:
                 return FlowOutcome(ready, credits, False, shown or [_unnamed_failure(
                     self.paid_media[0] if self.paid_media else "this run's job")])
         return FlowOutcome(list(seen.values()), credits, True)
+
+    async def _ask_for_job(self, seen: dict[str, FlowMedia], count: int, kind: str,
+                           only: set[str] | None) -> list[FlowMedia]:
+        """Read this job's media from Flow without the page's help. The project lists new media
+        without links; each one's own record has them. A failed read only skips one round: the
+        job is already paid."""
+        found: list[FlowMedia] = []
+        try:
+            ids = set(seen) | (only or set())
+            project = PROJECT_ID.search(self._ui.current_url())
+            if kind == "video" and only is None and len(seen) < count and project:
+                contents = await self.read_contents(project.group(1))
+                # an upload of this run is new too, but no model made it
+                found = [m for m in contents.media if m.model_key and not m.audio]
+            for media_id in sorted(ids):
+                old = seen.get(media_id)
+                if old and (old.status == _FAILED or (old.status == _DONE and (
+                        old.video_url if kind == "video" else old.image_url))):
+                    continue
+                record = await self.media_details(media_id)
+                if record is not None:
+                    found.append(record)
+        except WindowClosedError:
+            raise
+        except BrowserError as exc:
+            log_debug("could not ask Flow for the running job: %s", exc.message)
+        return found
 
     async def _checked_one(self, kind, values, name, *, aspect: bool):
         for value in values:

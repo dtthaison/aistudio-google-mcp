@@ -146,7 +146,7 @@ aistudio flow image --prompts-file prompts.jsonl -o shots/ --start-at 3   # resu
 aistudio flow video "the apple starts rolling" --start-frame apple.jpg --i-have-rights --max-credits 10
 aistudio flow extend <media-id> "the apple rolls off the table"          # Omni Extend: shows Flow's quote, sends nothing
 aistudio flow extend <media-id> "the apple rolls off the table" --duration 4 --max-credits 12 -o next.mp4   # 3 credits a second, 3 to 10 s
-aistudio flow edit <media-id> "make it black and white" --max-credits 20 -o bw.mp4   # refused for now: Omni 1.2 Flash edits have no measured price
+aistudio flow edit <media-id> "make it black and white" --max-credits 24 -o bw.mp4   # an 8-second Veo 3.1 Lite clip: 24 credits, measured
 aistudio flow character create Robo "a friendly cartoon robot with round blue eyes" -o robot.png
 aistudio flow character create Apple --photo <image-media-id>   # free: the photo becomes the character
 aistudio flow character list
