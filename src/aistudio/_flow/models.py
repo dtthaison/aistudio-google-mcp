@@ -226,7 +226,8 @@ PRICES = {("character", "Nano Banana 2.1"): 0, ("character", "Nano Banana Pro"):
           ("character", "Nano Banana 2 Lite"): 0,
           ("body", "Nano Banana 2.1"): 0,
           ("extend", "Veo 3.1 - Lite"): 10,
-          ("edit", "Omni 1.1 Flash"): 20}  # an 8-second source clip (the only one measured)
+          ("edit", "Omni 1.1 Flash"): 20,  # an 8-second source clip (the only one measured)
+          ("edit", "Omni 1.2 Flash"): 24}  # the same, measured 2026-12-22
 # The character page's separate "Select model family" picker, by CLI id.
 CHARACTER_MODELS = {"nano-banana-2.1": "Nano Banana 2.1", "nano-banana-pro": "Nano Banana Pro",
                     "nano-banana-2-lite": "Nano Banana 2 Lite"}

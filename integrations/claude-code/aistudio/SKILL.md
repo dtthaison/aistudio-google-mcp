@@ -69,7 +69,7 @@ quotes and write each `'` as `'\''`.
 | Image (uses quota, about $0.034; minimized Chrome) | `aistudio generate image --prompt-file <file> [-m <images model>] -o out.jpg --json` |
 | Edit or combine images (same price) | the same command plus `--image <file>` (repeatable) |
 | Speech to text (uses quota, a fraction of a cent per short clip) | `aistudio transcribe <audio file> [--timestamps] [--diarize] [--vocabulary '<names>'] -o out.txt --json` |
-| Music (uses quota, $0.04 a clip / $0.08 a song / $0.10 on `lyria-4`; needs a Google AI plan; minimized Chrome; writes .mp3) | `aistudio generate music --prompt-file <file> [-m lyria-3.5\|lyria-4] -o out.mp3 --json` |
+| Music (uses quota, $0.04 a clip / $0.08 a song; `lyria-4` is refused for now; needs a Google AI plan; minimized Chrome; writes .mp3) | `aistudio generate music --prompt-file <file> [-m lyria-3.5] -o out.mp3 --json` |
 | What paid commands spent (free; local file, no browser) | `aistudio spend [--since 1h\|7d\|2026-11-01] [--command flow] --json`: `entries` (time, command, model, `status` done/timeout/failed, `credits_spent`, `max_credits`, media ids, output paths, job or project link) and `totals` per unit (`flow_credits`, `flow_music_credits`, `usd_estimate`) |
 | Flow credits left (free; minimized Chrome) | `aistudio flow credits --json` (`--music` for Flow Music's own credits) |
 | Every account's Flow credits and Colab compute units in one table (free; opens each logged-in profile's browser one after another for Flow; never opens a Colab sign-in) | `aistudio usage [--no-flow] [--no-colab] [--json]`: `accounts[]` (`name`, `profile`, `current`, `flow_credits`, `flow_error`, `colab_units`, `colab_rate_per_hour`, `colab_active`, `colab_error`) and `totals` (`flow_credits`, `colab_units`, `colab_rate_per_hour`, `colab_active`) |
@@ -96,7 +96,7 @@ quotes and write each `'` as `'\''`.
 | Character portrait model / full body (0 credits measured) | `aistudio flow character create '<Name>' '<description>' -m nano-banana-pro\|nano-banana-2-lite --json`, `aistudio flow character body <id> '<prompt>' -o body.png --json`, or a project image as the body (free): `aistudio flow character body <id> --media <media_id> --json`. Either is `done` only once Flow lists it as the character's body |
 | Character voices: list, set, remove (free) | `aistudio flow character voices [--search TEXT] --json` (Flow's 30 presets and the project's custom voices), `aistudio flow character voice <id> <preset or custom voice name or media id> --json`, `aistudio flow character voice <id> --clear --json`; `flow character list` shows each character's `voice` |
 | New custom voice for a character (0 credits measured) | `aistudio flow character voice <id> <preset> --style '<performance style>' [--voice-name '<Name>'] --json`: Flow saves a sample of the preset spoken in that style as a project voice, then gives it to the character |
-| Edit a Flow clip (no quote from Flow; **refused since Flow moved edits to Omni 1.2 Flash**, whose price is not measured; nothing is spent) | `aistudio flow edit <media-id> '<instruction>' --max-credits 20 -o out.mp4 --json` |
+| Edit a Flow clip (Omni 1.2 Flash, 8-second Veo 3.1 Lite clips: **24 credits, no quote from Flow**) | `aistudio flow edit <media-id> '<instruction>' --max-credits 24 -o out.mp4 --json` |
 | Extend a Flow video (Omni Extend: 3 credits a second, 3 to 10 s; quote shown by Flow's own box) | `aistudio flow extend <media-id> '<what happens next>' --duration 4 --json` (quote only), then the same with `--max-credits <quote> -o next.mp4` |
 | Flow Tools: list, read, save the code (free) | `aistudio flow tool list [--kind mine\|template\|community] [--search TEXT] --json`, `aistudio flow tool get <id> --json`, `aistudio flow tool export <id> <empty folder> --json` |
 | Build or change a Flow Tool (no credits; a daily limit on builds) | `aistudio flow tool create --prompt-file <file> --json`, `aistudio flow tool edit <id> --prompt-file <file> --json` |
@@ -247,9 +247,8 @@ quotes and write each `'` as `'\''`.
   extension adds the length you asked for (`--duration 3..10`; the old Veo Extend added 7–8 s).
   Only the last clip of a scene can be extended.
 - Stitch trims are whole seconds (`<id>@2-5`).
-- `flow edit` has no quote from Flow, so it runs only at a measured price. Flow now edits with
-  Omni 1.2 Flash, which has none yet: the command refuses with `VALIDATION_ERROR` and spends
-  nothing.
+- `flow edit` costs 24 credits with no quote: ask the user before passing `--max-credits 24`.
+  Only 8-second Veo 3.1 Lite clips have a measured price; others are refused.
 - Since 2026-11-11 Flow's Extend is Omni Extend (Omni 1.2 Flash, from the "+" on a clip's tail,
   for Omni and Veo clips alike). Its box shows "Generating will use N credits" before Start; `flow
   extend` reads that number (`"quote_source": "page"`). Without `--max-credits` it sends nothing

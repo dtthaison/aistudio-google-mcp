@@ -1789,8 +1789,8 @@ made-up bodies of the same shape (`prompt_wire` in `tests/conftest.py`).
   `load` a few seconds more, and waits up to 60 s for a Flow page's own box.
 - **Flow video models.** Agent settings, "Video defaults" lists only **Omni 1.2 Flash** and
   **Veo 3.1 - Lite**: Omni 1.1 Flash, Veo 3.1 Fast and Veo 3.1 Quality ("Leaving Dec 5") are gone.
-  The clip editor's box now names Omni 1.2 Flash, whose edit price is not measured, so `flow
-  edit` refuses before spending. A clip that the project no longer lists (its scene was probably
+  The clip editor's box now names Omni 1.2 Flash. One edit of an 8 s Veo 3.1 Lite clip cost
+  **24 credits** (no quote). A clip that the project no longer lists (its scene was probably
   in Trash) opens an editor page with no clip and no box.
 - **Omni 1.2 Flash lengths.** Flow's help gives 3 to 10 s for everyone and up to 15 s on a Google
   AI plan: 3 credits a second at 720p to 10 s, then 6; 360p is 1, then 2. A 15 s quote on a Pro
@@ -1801,6 +1801,11 @@ made-up bodies of the same shape (`prompt_wire` in `tests/conftest.py`).
   "Generate Ctrl"; there is also "Add audio to the prompt" (not driven by the CLI). Lyria 3 Clip
   and 3.5 keep the old layout (a "Describe the music…" button first). On an account without a
   plan, Lyria pages show the heading "Unlock Lyria …" and no way to generate.
+  **Generate sends `CreateInteractionStream`, not `GenerateContent`** (read with every POST after
+  the click blocked): `[1, null, null, [null x17, [3], null, null, null, ["models/lyria-4"],
+  null x8, [[[[[[["<prompt>"]]]]]]]], "!<token>", …]`. One real run waited 300 s for
+  `GenerateContent` and returned nothing; the song was not in the saved prompts. The reply's shape
+  is not known, so `generate music` refuses `lyria-4` before sending.
 - **Gemini Transcribe 1** (`gemini-transcribe-1`) opens the same page and switches as
   `gemini-3.5-transcribe`, but with "Speaker labels" off. Both have a "Primary language" choice.
 - **Gemini app.** On a Pro account the picker is Auto, **Helium** and **Neon**: Helium took over
@@ -1816,3 +1821,13 @@ made-up bodies of the same shape (`prompt_wire` in `tests/conftest.py`).
   is unknown.
 - **Colab CLI 1.0** will need a new `colab auth` and a Google Cloud quota project (issue #289), so
   the dependency is held below 1.0.
+- **Paid runs, 2026-12-22 (with the user's OK).** `flow video` Omni 1.2 Flash, 3 s at 360p: 3
+  credits, a 360x640 file of 3.0 s with sound, model key `macaron_cookie_t2v_3s_360p`. Veo 3.1
+  Lite, 8 s: 10 credits. `flow edit`: 24 credits, model key `macaron_cookie_edit` (it was
+  `abra_edit`), done about 55 s after Start.
+- **The CLI missed its own finished clips.** Both `flow video` runs above were done in Flow about
+  3 minutes in, but the CLI still waited when it was stopped at 590 s; why the page's polls did not
+  carry them was not captured. The edit was missed because of its new model key. The CLI now asks
+  Flow itself every 20 s (`Zzl0ze` for a new clip when Start did not name it, then `as29s` for
+  each clip still without a link) and
+  accepts any model key ending in `_edit`.

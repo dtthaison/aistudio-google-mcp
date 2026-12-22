@@ -1,3 +1,4 @@
+import dataclasses
 import re
 
 import pytest
@@ -830,3 +831,49 @@ async def test_download_upscaled_refuses_upgrade_gated_item(fake_ui):
         await FlowPage(by_caption).download_upscaled(PID, "m1", "8k")
     assert "8k upscale" in info.value.message and "Upgrade" in info.value.message
     assert by_caption.waits == []
+
+
+async def test_follow_asks_flow_itself_when_the_page_stops_polling(fake_ui, monkeypatch):
+    # Live 2026-12-22: two clips were finished, and the CLI waited for a poll until its limit.
+    from aistudio._flow.rows import ProjectContents, media_records
+    from aistudio.exceptions import BrowserError
+
+    ui = fake_ui({}, texts={PERMISSION_LAST: [ASKING]},
+                 url=f"https://flow.google.com/project/{PID}")
+    page = FlowPage(ui, now=Clock(), clock=lambda: CREATED - 30)
+    bare, = media_records("as29s", record(status=3, with_links=False))
+    full, = media_records("as29s", record(status=3))
+    bare = dataclasses.replace(bare, model_key="macaron_cookie_t2v_3s_360p")
+    image = dataclasses.replace(bare, media_id="image", seconds=None, model_key="GEM_PIX_2",
+                                status=4)  # the agent's own image: not this clip, nor its failure
+    upload = dataclasses.replace(bare, media_id="upload", model_key=None)
+    before = dataclasses.replace(bare, media_id="before")
+    asked = []
+
+    async def contents(_project_id):
+        asked.append("project")
+        if len(asked) == 1:
+            raise BrowserError("HTTP 500")  # one failed read never ends a paid wait
+        return ProjectContents({}, [image, upload, before, bare])
+
+    async def details(media_id):
+        asked.append(media_id)
+        if asked.count(media_id) == 1:
+            raise BrowserError("HTTP 404")
+        return full
+
+    monkeypatch.setattr(page, "read_contents", contents)
+    monkeypatch.setattr(page, "media_details", details)
+    outcome = await page.approve_and_follow(count=1, credits=10, timeout_s=600, kind="video",
+                                            known={"before"})
+    assert [m.media_id for m in outcome.media] == [MEDIA] and not outcome.timed_out
+    assert outcome.media[0].video_url
+    assert asked == ["project", "project", MEDIA, MEDIA]
+
+
+@pytest.mark.parametrize("key, found", [("abra_edit", True), ("macaron_cookie_edit", True),
+                                        ("macaron_cookie_t2v_3s_360p", False)])
+async def test_only_an_edit_clip_is_followed_after_an_edit(fake_ui, key, found):
+    from aistudio._flow.page import EDIT_MODEL_KEYS
+
+    assert bool(EDIT_MODEL_KEYS.search(key)) is found

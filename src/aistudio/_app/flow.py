@@ -1067,7 +1067,7 @@ async def flow_edit(profile: Profile, media_id: str, text: str, *,
             raise ValidationError(f"aistudio has no measured price for editing "
                                   f"{f'a {source.model_key}' if source.model_key else 'an unknown'}"
                                   f" clip",
-                                  hint="only Veo 3.1 Lite clips are measured (20 credits); "
+                                  hint="only Veo 3.1 Lite clips are measured (24 credits); "
                                        "nothing was spent")
         workflow_id = await _workflow_of(page, contents, media_id)
         label = await page.edit_label(project_id, workflow_id)  # opens that exact clip
