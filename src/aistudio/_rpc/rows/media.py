@@ -1,6 +1,7 @@
-"""Decode image and music ``GenerateContent`` responses (docs/wire/findings.md, 2026-10-07).
+"""Decode image and music ``GenerateContent`` responses (docs/wire/findings.md, 2026-10-07), and
+Lyria 4's ``CreateInteractionStream`` (``decode_interaction``, 2026-12-22).
 
-The response streams chunks ``resp[0][i]``. A media part is ``[mime, base64]`` at
+A ``GenerateContent`` response streams chunks ``resp[0][i]``. A media part is ``[mime, base64]`` at
 ``part[2]``, e.g. ``["image/jpeg", …]`` or ``["audio/mpeg", …]``; a text part keeps its text
 at ``part[1]`` (Lyria sends its lyrics, or "<instrumental>", this way). The last chunk carries
 the finish reason. Image parts may also hold a large opaque signature, which is ignored.
@@ -18,6 +19,7 @@ from aistudio._types.media import GeneratedMedia, MediaPart
 from aistudio.exceptions import SchemaDriftError, ServerError
 
 METHOD = "GenerateContent"
+INTERACTION_METHOD = "CreateInteractionStream"  # Lyria 4
 _FINISHED = 1
 _NOUNS = {"image": "an image", "audio": "audio"}
 _REPHRASE = {"image": 'rephrase the prompt, e.g. start with "Generate an image of …"',
@@ -72,6 +74,59 @@ def decode_media(response: Any, kind: str) -> GeneratedMedia:
     if finish != _FINISHED:
         raise _stopped(finish)
     return GeneratedMedia(parts=tuple(parts), text="".join(_texts(response)))
+
+
+def decode_interaction(response: Any) -> GeneratedMedia:
+    """A Lyria 4 song (live 2026-12-22): ``resp[0]`` is a list of events, and an event's ``[10]``
+    is ``[index, part]``. The part is ``[[text]]`` (the song's plan), ``[None, None, [7, base64]]``
+    (audio), or has an opaque signature at ``[6]``, which is ignored."""
+    events = opt_index(response, 0)
+    if not isinstance(events, list) or not events:  # e.g. Chrome dropped the body: paid anyway
+        raise SchemaDriftError(INTERACTION_METHOD, (0,), "a list of events")
+    text = ""
+    songs: list[tuple[Any, bytes]] = []  # one per run of events in the same format
+    for event in events:
+        words = opt_index(event, 10, 1, 0, 0)
+        if isinstance(words, str):
+            text += words
+        audio, form = opt_index(event, 10, 1, 2, 1), opt_index(event, 10, 1, 2, 0)
+        if not isinstance(audio, str) or not audio:
+            continue
+        raw = _loose_base64(audio)
+        if songs and songs[-1][0] == form:
+            songs[-1] = (form, songs[-1][1] + raw)
+        else:
+            songs.append((form, raw))
+    if not songs:
+        shown = " ".join(text.split())
+        raise ServerError("AI Studio's reply holds no song" + (f": {shown[:300]}" if shown else ""),
+                          hint="it may still have been charged: check your usage in AI Studio "
+                               "before running it again")
+    return GeneratedMedia(parts=tuple(MediaPart(_audio_type(raw), raw) for _, raw in songs),
+                          text=text)
+
+
+def _loose_base64(data: str) -> bytes:
+    """Accept line breaks, the URL alphabet and missing padding: the song is already paid for."""
+    clean = "".join(data.split()).translate(str.maketrans("-_", "+/")).rstrip("=")
+    try:
+        raw = base64.b64decode(clean + "=" * (-len(clean) % 4), validate=True)
+    except ValueError as exc:
+        raise SchemaDriftError(INTERACTION_METHOD, (), "base64 audio data") from exc
+    if not raw:
+        raise SchemaDriftError(INTERACTION_METHOD, (), "non-empty audio data")
+    return raw
+
+
+def _audio_type(data: bytes) -> str:
+    """The reply names the format only by a number (7 for MP3), so read it from the data."""
+    if data[:4] == b"RIFF":
+        return "audio/wav"
+    if data[:4] == b"OggS":
+        return "audio/ogg"
+    if data[:3] == b"ID3" or (data[0] == 0xFF and data[1:2] and data[1] & 0xE0 == 0xE0):
+        return "audio/mpeg"
+    return "application/octet-stream"
 
 
 def _stopped(finish: int) -> ServerError:

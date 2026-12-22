@@ -1803,9 +1803,14 @@ made-up bodies of the same shape (`prompt_wire` in `tests/conftest.py`).
   plan, Lyria pages show the heading "Unlock Lyria …" and no way to generate.
   **Generate sends `CreateInteractionStream`, not `GenerateContent`** (read with every POST after
   the click blocked): `[1, null, null, [null x17, [3], null, null, null, ["models/lyria-4"],
-  null x8, [[[[[[["<prompt>"]]]]]]]], "!<token>", …]`. One real run waited 300 s for
-  `GenerateContent` and returned nothing; the song was not in the saved prompts. The reply's shape
-  is not known, so `generate music` refuses `lyria-4` before sending.
+  null x8, [[[[[[["<prompt>"]]]]]]]], "!<token>", …]`. The first real run
+  waited 300 s for `GenerateContent` and saved nothing. The second was captured: "…, 60 seconds"
+  gave a 58.2 s MP3 (48 kHz stereo, 1.4 MB), the reply complete about 80 s after the click.
+  **Reply:** `resp[0]` is a list of events. An event's `[18]`/`[19]` is the job (`["", 1 | 3, …]`,
+  3 at the end); `[9]` opens and `[11]` closes a part; `[10]` is `[index, part]`: `[[text]]` (a
+  song plan in Markdown), `[null x6, ["<signature>"]]`, or `[null, null, [7, "<base64 MP3>"]]`.
+  The song is not in the saved prompts. How a refusal or a longer song (more audio events?) looks
+  is not known; the CLI joins every audio event.
 - **Gemini Transcribe 1** (`gemini-transcribe-1`) opens the same page and switches as
   `gemini-3.5-transcribe`, but with "Speaker labels" off. Both have a "Primary language" choice.
 - **Gemini app.** On a Pro account the picker is Auto, **Helium** and **Neon**: Helium took over

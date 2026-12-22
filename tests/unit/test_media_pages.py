@@ -54,7 +54,7 @@ async def test_music_page_opens_the_editor_and_clicks_generate(fake_ui):
 
 async def test_music_page_types_into_lyria_4s_open_prompt_box(fake_ui):
     # Live 2026-12-22: Lyria 4's page shows the box itself, and its button reads "Generate Ctrl".
-    ui = fake_ui({"GenerateContent": [RESPONSE]},
+    ui = fake_ui({"CreateInteractionStream": [RESPONSE]},
                  visible={("textbox", MUSIC_EDITOR.pattern): [False, True]})
     page = MusicPage(ui)
     await page.open("lyria-4")
