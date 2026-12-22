@@ -6,11 +6,13 @@ images (edits) and audio (transcription) go through the page's file input; each 
 "Remove media" chip (findings, "AI Studio transcription and image editing"). A Lyria model's
 chat URL redirects to the music page. Its prompt sits behind a "Describe the music…" button
 (Lyria 3 and 3.5) or is a box of that name (Lyria 4, live 2026-12-22), and it runs from
-"Generate" (⌘↵ does nothing there). Both send ``GenerateContent``.
+"Generate" (⌘↵ does nothing there). Lyria 3 and 3.5 send ``GenerateContent``, Lyria 4
+``CreateInteractionStream``.
 """
 
 from __future__ import annotations
 
+import asyncio
 import os
 import re
 import time
@@ -59,8 +61,17 @@ def _url(model_id: str) -> str:
 
 
 async def _await_generation(log: ResponseLog, kind: str, timeout_s: float,
-                            method: str = GENERATE_METHOD) -> CapturedResponse:
-    response = await log.next(method, timeout_s=timeout_s)
+                            methods: tuple[str, ...] = (GENERATE_METHOD,)) -> CapturedResponse:
+    """The first reply to any of ``methods``."""
+    waits = [asyncio.ensure_future(log.next(m, timeout_s=timeout_s)) for m in methods]
+    try:
+        await asyncio.wait(waits, return_when=asyncio.FIRST_COMPLETED)
+        response = next((w.result() for w in waits if w.done() and w.result()), None)
+        if response is None:  # one timed out a moment before the other
+            response = next((r for r in await asyncio.gather(*waits) if r), None)
+    finally:
+        for wait in waits:
+            wait.cancel()
     if response is None:
         raise BrowserError(f"no {kind} was generated within {timeout_s:.0f}s",
                            hint="it may still finish and be charged: check AI Studio before "
@@ -130,7 +141,7 @@ class MusicPage:
     def __init__(self, ui: Ui) -> None:
         self._ui = ui
         self._prompt: str | re.Pattern[str] = MUSIC_PROMPT
-        self._method = GENERATE_METHOD
+        self._timeout_s = 300.0
 
     async def open(self, model_id: str) -> None:
         await self._ui.goto(_url(model_id))  # redirects to the music page
@@ -150,7 +161,7 @@ class MusicPage:
                                       hint="use a profile whose Google account has a plan")
             if boxed:  # Lyria 4: the box is there
                 self._prompt = MUSIC_EDITOR
-                self._method = INTERACTION_METHOD
+                self._timeout_s = SONG_TIMEOUT_S
                 return
             if button:
                 break
@@ -161,11 +172,12 @@ class MusicPage:
         await self._ui.fill("textbox", self._prompt, text)
 
     async def run(self, *, timeout_s: float | None = None) -> CapturedResponse:
-        if timeout_s is None:
-            timeout_s = SONG_TIMEOUT_S if self._method == INTERACTION_METHOD else 300.0
         async with self._ui.responses() as log:
             await self._ui.click("button", GENERATE)
-            return await _await_generation(log, "music", timeout_s, self._method)
+            # Lyria 3 sends the first and Lyria 4 the second (live); a paid song is taken from
+            # either, whatever the page looks like
+            return await _await_generation(log, "music", timeout_s or self._timeout_s,
+                                           (GENERATE_METHOD, INTERACTION_METHOD))
 
 
 class TranscribePage:
