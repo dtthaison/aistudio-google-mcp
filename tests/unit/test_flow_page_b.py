@@ -474,3 +474,18 @@ async def test_the_side_panel_already_open_is_left_alone(fake_ui):
     ui = fake_ui(visible={("button", "Agent settings"): [True]})
     assert await FlowPage(ui)._open_settings() is True
     assert ui.ops == [("activate", "button", "Agent settings", 0)]
+
+
+async def test_edit_label_says_when_the_editor_has_no_clip(fake_ui, monkeypatch):
+    from aistudio.exceptions import BrowserError
+
+    # Live 2026-12-22: a clip gone from the project opens an editor page without a box.
+    ui = fake_ui(url=f"https://flow.google.com/project/{PID}/edit/w1")
+
+    async def nothing(selector, *, timeout_s=30.0):
+        raise BrowserError("The page changed or did not load")
+
+    monkeypatch.setattr(ui, "wait_for", nothing)
+    with pytest.raises(BrowserError) as info:
+        await FlowPage(ui).edit_label(PID, "w1")
+    assert "nothing was spent" in info.value.message and "Trash" in info.value.hint

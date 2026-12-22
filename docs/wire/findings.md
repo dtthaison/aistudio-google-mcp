@@ -1790,10 +1790,12 @@ made-up bodies of the same shape (`prompt_wire` in `tests/conftest.py`).
 - **Flow video models.** Agent settings, "Video defaults" lists only **Omni 1.2 Flash** and
   **Veo 3.1 - Lite**: Omni 1.1 Flash, Veo 3.1 Fast and Veo 3.1 Quality ("Leaving Dec 5") are gone.
   The clip editor's box now names Omni 1.2 Flash, whose edit price is not measured, so `flow
-  edit` refuses before spending.
+  edit` refuses before spending. A clip that the project no longer lists (its scene was probably
+  in Trash) opens an editor page with no clip and no box.
 - **Omni 1.2 Flash lengths.** Flow's help gives 3 to 10 s for everyone and up to 15 s on a Google
   AI plan: 3 credits a second at 720p to 10 s, then 6; 360p is 1, then 2. A 15 s quote on a Pro
-  account read **60 credits** (10 x 3 + 5 x 6), declined.
+  account read **60 credits** (10 x 3 + 5 x 6), declined. 8 s "at 360p
+  resolution" was quoted **8 credits** and the plan named 360p, so the message alone sets it.
 - **Lyria 4 in AI Studio** (`lyria-4`, $0.10 a request, 45 s to 5 min). Its page has a new layout:
   the prompt is an open textbox "Describe the music you want to generate" and the button reads
   "Generate Ctrl"; there is also "Add audio to the prompt" (not driven by the CLI). Lyria 3 Clip
@@ -1803,7 +1805,7 @@ made-up bodies of the same shape (`prompt_wire` in `tests/conftest.py`).
   `gemini-3.5-transcribe`, but with "Speaker labels" off. Both have a "Primary language" choice.
 - **Gemini app.** On a Pro account the picker is Auto, **Helium** and **Neon**: Helium took over
   Hydrogen's id (`56fdd199312815e2`) and the names lost their "4 ". An account whose plan ended
-  lists only Auto.
+  lists only Auto. A chat with `--model helium` answered; its slug is `gemini-helium`.
 - **Flow Music has Lyria 4, not supported by the CLI yet.** Read from the site's public scripts
   (no ShardX profile is signed in to flowmusic.app, so nothing was captured): `selected_model`
   "Lyria 4" uses two tool calls in place of `audio__create_song`. `lyria__write_song_plan`

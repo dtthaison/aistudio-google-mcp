@@ -1267,7 +1267,14 @@ class FlowPage:
     async def edit_label(self, project_id: str, workflow_id: str) -> str:
         """Open the clip's editor by its workflow id and read the edit box's model."""
         await self._ui.goto(f"{PROJECT_URL.format(id=project_id)}/edit/{workflow_id}")
-        await self._ui.wait_for(EDITOR_ANY, timeout_s=PAGE_READY_S)
+        try:
+            await self._ui.wait_for(EDITOR_ANY, timeout_s=PAGE_READY_S)
+        except WindowClosedError:
+            raise
+        except BrowserError as exc:
+            raise BrowserError("Flow's editor showed no edit box for this clip; nothing was spent",
+                               hint="open the clip in Flow: it may be in Trash, alone or with its "
+                                    "scene") from exc
         if not self._ui.current_url().split("?", 1)[0].endswith(f"/edit/{workflow_id}"):
             raise BrowserError("Flow opened a different clip; nothing was spent",
                                hint="re-run; if it persists, the Flow UI changed")
