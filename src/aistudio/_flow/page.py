@@ -452,8 +452,13 @@ class FlowPage:
         """Wait for a page's own button after opening the page: a slow one shows it late. When it
         never comes, the caller's click reports it."""
         for _ in range(int(PAGE_READY_S * 2)):
-            if await self._ui.visible("button", name, exact=exact):
-                return
+            try:
+                if await self._ui.visible("button", name, exact=exact):
+                    return
+            except WindowClosedError:
+                raise
+            except BrowserError:  # read in the middle of a redirect
+                pass
             await self._ui.pause(500)
 
     async def create_project(self, title: str) -> str:

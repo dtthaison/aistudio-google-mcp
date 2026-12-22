@@ -317,11 +317,13 @@ async def flow_generate(
                 elif turn.quote_source == "chat":  # Flow asked in chat text, with no card
                     source = {"quote_source": "chat"}
                     warnings.append(CHAT_QUOTE_NOTE)
-                decision, wrong = decide(turn.quote, parse_plan(turn.text), expect, max_credits)
+                plan = parse_plan(turn.text)
+                decision, wrong = decide(turn.quote, plan, expect, max_credits)
                 if kind == "video" and resolution is not None and (
-                        problem := resolution_problem(turn.text, resolution)):
+                        problem := resolution_problem(turn.text, resolution, turn.quote,
+                                                      duration or plan.seconds)):
                     wrong.append(problem)
-                    if decision is Decision.APPROVE:
+                    if decision is not Decision.QUOTE_ONLY:  # a bigger budget would not help
                         decision = Decision.REJECT_MISMATCH
                 if kind == "image" and turn.chat_ask is not None:
                     if problem := _chat_ask_problem(turn.chat_ask, wanted):

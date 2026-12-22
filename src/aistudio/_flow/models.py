@@ -173,9 +173,17 @@ class Expect:
     seconds: int | None
 
 
-def resolution_problem(text: str, wanted: str) -> str | None:
+CREDITS_PER_S_720P = 3  # Omni 1.2 Flash at 720p, the first 10 s; 360p is 1, then 2
+
+
+def resolution_problem(text: str, wanted: str, quote: Quote | None = None,
+                       seconds: int | None = None) -> str | None:
     """What is wrong when Flow's plan does not name the video resolution asked for. The message
-    is the only place it is set, and an ignored 360p would cost three times as much."""
+    is the only place it is set, and an ignored 360p would cost three times as much. The price is
+    checked too: the plan can repeat a "360p" from the prompt itself."""
+    if (wanted == "360p" and quote is not None and seconds
+            and quote.credits >= CREDITS_PER_S_720P * seconds * quote.count):
+        return f"resolution: expected 360p, but {quote.credits} credits is the 720p price"
     named = set(re.findall(r"\b\d{3,4}p\b", text.lower()))
     if named - {wanted} or (wanted == "360p" and not named):
         return f"resolution: expected {wanted}, planned {', '.join(sorted(named)) or 'none named'}"

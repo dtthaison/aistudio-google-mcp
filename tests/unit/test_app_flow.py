@@ -944,14 +944,20 @@ async def test_a_priced_chat_question_over_budget_is_declined(logged_in_profile,
     assert not any(c[0] == "chat yes" for c in pages[0].calls)
 
 
-@pytest.mark.parametrize("named, approved", [("at 360p resolution, ", True), ("", False)])
-async def test_a_360p_clip_is_approved_only_when_the_plan_names_360p(
-        logged_in_profile, tmp_path, named, approved):
+@pytest.mark.parametrize("named, credits, budget, approved", [
+    ("at 360p resolution, ", 8, 24, True),
+    ("", 8, 24, False),
+    ("of grainy 360p footage, ", 24, 24, False),  # the prompt's own words, at the 720p price
+    ("", 24, 8, False),  # over budget too: a bigger budget is not the answer
+])
+async def test_a_360p_clip_is_approved_only_when_the_plan_is_360p(
+        logged_in_profile, tmp_path, named, credits, budget, approved):
     # The message is the only place the resolution is set: an ignored 360p costs three times more.
     kw, pages, _ = harness(turn=AgentTurn(
-        f"a video using Omni 1.2 Flash, {named}costing 8 credits?", Quote(1, "video", 8)))
+        f"a video using Omni 1.2 Flash, {named}costing {credits} credits?",
+        Quote(1, "video", credits)))
     run = flow_generate(logged_in_profile(), "video", "an apple", model="omni-1.2-flash",
-                        duration=8, resolution="360p", max_credits=24, out=tmp_path / "a.mp4",
+                        duration=8, resolution="360p", max_credits=budget, out=tmp_path / "a.mp4",
                         **kw)
     if approved:
         await run

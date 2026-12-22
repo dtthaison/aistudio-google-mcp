@@ -37,10 +37,12 @@ from aistudio._media.save import free_name, write_file
 from aistudio.exceptions import (
     AIStudioError,
     AuthError,
+    BrowserError,
     NotFoundError,
     OverBudgetError,
     ServerError,
     ValidationError,
+    WindowClosedError,
 )
 from aistudio.paths import Profile
 
@@ -271,8 +273,13 @@ async def _signed_in_credits(ui: Any) -> int | None:
         await ui.goto(SITE)
         for _ in range(LOGIN_POLLS):  # a slow page shows the button late
             await ui.pause(LOAD_WAIT_MS)
-            if await ui.visible("button", "Log in", exact=True):
-                break
+            try:
+                if await ui.visible("button", "Log in", exact=True):
+                    break
+            except WindowClosedError:
+                raise
+            except BrowserError:  # read in the middle of a redirect
+                continue
         if await ui.visible("button", "Log in", exact=True):
             await ui.activate("button", "Log in", exact=True)
             await ui.pause(1500)
