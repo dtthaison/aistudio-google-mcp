@@ -49,6 +49,8 @@ MOD_KEY = "Mod"
 RUN_SHORTCUT = f"{MOD_KEY}+Enter"
 RPC_MARKER = "MakerSuiteService/"
 CONTROL_TIMEOUT_MS = 30_000
+GOTO_TIMEOUT_MS = 60_000  # to a parsed page (DOMContentLoaded)
+LOAD_GRACE_MS = 8_000  # then this long, at most, for "load"
 Name = str | re.Pattern[str]
 
 
@@ -376,11 +378,15 @@ class PlaywrightUi:
                             hint='run "aistudio login"')
 
     async def goto(self, url: str) -> None:
+        # Flow's pages work long before "load": over a slow proxy their videos and images held it
+        # past 30 s (live 2026-12-22), so "load" is waited for only briefly.
         try:
-            await self._page.goto(url)
+            await self._page.goto(url, wait_until="domcontentloaded", timeout=GOTO_TIMEOUT_MS)
         except Exception as exc:  # playwright errors: timeouts, network, closed target
             raise BrowserError(f"could not open {url}: {exc}",
                                hint="check your connection and re-run") from exc
+        with contextlib.suppress(Exception):  # still loading media: the callers poll for controls
+            await self._page.wait_for_load_state("load", timeout=LOAD_GRACE_MS)
         self._check_signed_in()
 
     async def _first_visible(self, selector: str, timeout_s: float) -> Any:

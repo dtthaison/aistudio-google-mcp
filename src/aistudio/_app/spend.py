@@ -43,6 +43,7 @@ USD_PRICES: dict[str, float] = {
     "gemini-3.1-flash-lite-image": 0.034,
     "lyria-3-clip-preview": 0.04,
     "lyria-3.5": 0.08,
+    "lyria-4": 0.10,  # per request (Gemini API changelog, 2026-12-15)
 }
 
 # Errors that mean nothing was sent or spent (the SKILL.md lists the same ones); every other

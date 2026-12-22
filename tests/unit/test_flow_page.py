@@ -61,6 +61,22 @@ async def test_create_project_names_it_and_returns_its_id(fake_ui):
     assert ("press", "textbox", "Editable text", "Enter") in ui.ops
 
 
+async def test_create_project_survives_a_redirect_while_the_page_is_read(fake_ui):
+    from aistudio.exceptions import BrowserError
+
+    ui = fake_ui(url=f"https://flow.google.com/project/{PID}")
+    reads = []
+
+    async def visible(role, name, *, exact=False):
+        reads.append(name)
+        if len(reads) == 1:
+            raise BrowserError("the page moved on")
+        return True
+
+    ui.visible = visible
+    assert await FlowPage(ui).create_project("aistudio") == PID and len(reads) >= 2
+
+
 async def test_create_project_names_the_made_project_when_naming_fails(fake_ui):
     from aistudio.exceptions import BrowserError
 

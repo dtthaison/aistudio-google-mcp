@@ -10,6 +10,7 @@ from aistudio._app.flow_music import flow_music, flow_music_credits
 from aistudio._browser.ui import CapturedResponse
 from aistudio.exceptions import (
     AuthError,
+    BrowserError,
     GenerationFailedError,
     OverBudgetError,
     ServerError,
@@ -141,6 +142,25 @@ async def test_signs_in_when_flow_music_has_no_session(tmp_profile, tmp_path):
     assert result["status"] == "done"
     assert ("activate", "button", "Log in", 0) in ui.ops
     assert ("activate", "button", "Continue with Google", 0) in ui.ops
+
+
+async def test_sign_in_survives_a_redirect_while_the_page_is_read(tmp_profile, tmp_path):
+    responses = script()
+    responses["GET /billing/credits"].insert(0, ok('{"detail":"Unauthorized"}', 401))
+    ui = FakeUi(responses=responses, visible={("button", "Log in"): [True]})
+    real, reads = ui.visible, []
+
+    async def visible(role, name, *, exact=False):
+        reads.append(name)
+        if len(reads) == 1:
+            raise BrowserError("the page moved on")
+        return await real(role, name, exact=exact)
+
+    ui.visible = visible
+    kwargs, _ = harness(ui)
+    result = await flow_music(tmp_profile, "lofi", max_credits=5, out=tmp_path / "a.m4a",
+                              **kwargs)
+    assert result["status"] == "done" and len(reads) >= 2
 
 
 async def test_still_signed_out_is_an_auth_error_and_spends_nothing(tmp_profile, tmp_path):

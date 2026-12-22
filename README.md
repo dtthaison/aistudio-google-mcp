@@ -146,7 +146,7 @@ aistudio flow image --prompts-file prompts.jsonl -o shots/ --start-at 3   # resu
 aistudio flow video "the apple starts rolling" --start-frame apple.jpg --i-have-rights --max-credits 10
 aistudio flow extend <media-id> "the apple rolls off the table"          # Omni Extend: shows Flow's quote, sends nothing
 aistudio flow extend <media-id> "the apple rolls off the table" --duration 4 --max-credits 12 -o next.mp4   # 3 credits a second, 3 to 10 s
-aistudio flow edit <media-id> "make it black and white" --max-credits 20 -o bw.mp4
+aistudio flow edit <media-id> "make it black and white" --max-credits 20 -o bw.mp4   # refused for now: Omni 1.2 Flash edits have no measured price
 aistudio flow character create Robo "a friendly cartoon robot with round blue eyes" -o robot.png
 aistudio flow character create Apple --photo <image-media-id>   # free: the photo becomes the character
 aistudio flow character list
@@ -332,7 +332,7 @@ aistudio gemini chats --search websocket       # your conversations, newest firs
 aistudio gemini get c_cc31a325c61f6967         # one conversation's turns, oldest first (free)
 ```
 
-- `--model` matches case-insensitively by name or a unique prefix/substring (`auto`, `hydrogen`,
+- `--model` matches case-insensitively by name or a unique prefix/substring (`auto`, `helium`,
   `neon`, `carbon`; omitted keeps the model currently chosen on the page). Models gated behind a
   higher Gemini plan are refused before anything is sent.
 - `--chat` accepts `c_<hex>`, bare `<hex>`, or a `https://gemini.google.com/app/<hex>` URL.
@@ -372,8 +372,8 @@ crash), the shot is blocked until you look in Flow and run again with
 
 Limits: the quote is Flow's for the model, length and aspect without the attachments (a clip
 with or without frames and characters was 10 credits on Veo 3.1 Lite when measured); a clip's
-real quote is checked again when it is made and a higher one is refused. An extension adds
-7-8 seconds, always on Veo 3.1 Lite, and takes no frames or characters. A start-frame clip
+real quote is checked again when it is made and a higher one is refused. An extension
+(Omni Extend) adds 3 to 10 seconds at 3 credits a second and takes no frames or characters. A start-frame clip
 takes no extra ingredients (not measured). New characters have no voice: set one first with
 `flow character voice`. Local images are never uploaded from a storyboard (that needs
 `--i-have-rights`, which only you can give): use media ids.
@@ -382,11 +382,14 @@ takes no extra ingredients (not measured). New characters have no voice: set one
 
 - **AI Studio quota.** `generate`, `transcribe`, `app create` and `app prompt` use your
   account's quota. Catalog prices on 2026-10-07 were about $0.034 per image (the default
-  model), $0.04 per music clip (`lyria-3-clip-preview`) and $0.08 per full song
-  (`-m lyria-3.5`).
+  model), $0.04 per music clip (`lyria-3-clip-preview`), $0.08 per full song
+  (`-m lyria-3.5`) and, since 2026-12-15, $0.10 per song on `-m lyria-4` (up to 5 minutes).
+  The Lyria models need an account with a Google AI plan.
 - **Flow credits.** Nothing is spent without `--max-credits`. A priced run without it only shows
-  Flow's quote, and a quote above the budget is refused. Veo 3.1 Lite is about 10 credits, Fast
-  20 and Quality 100. For `flow image`, Flow quotes in chat before generating ("Confirm before
+  Flow's quote, and a quote above the budget is refused. Veo 3.1 Lite is about 10 credits a
+  clip. Omni 1.2 Flash makes 3 to 15 seconds: 3 credits a second at 720p up to 10 s and 6 for
+  each second after that; `--resolution 360p` costs about a third. Flow retired Omni 1.1 Flash,
+  Veo 3.1 Fast and Veo 3.1 Quality on 2026-12-05. For `flow image`, Flow quotes in chat before generating ("Confirm before
   generating" must stay set to Always); 0-credit asks are answered yes when they match (Nano
   Banana 3 and Nano Banana 2.1 cost 0 credits as of 2026-12-12; Nano Banana Pro is retired for
   `flow image`, and Nano Banana 2 Lite is refused there because Flow saves 2.1 instead).

@@ -30,6 +30,7 @@ from aistudio._flow.models import (
     instruction,
     label_to_id,
     model_by_label,
+    resolution_problem,
 )
 from aistudio._flow.page import (
     EXTEND_MAX_S,
@@ -172,14 +173,16 @@ async def flow_generate(
         if flow_model is None:
             default = model_by_label(previous.model)
             if default is None and (resolution is not None or thinking is not None):
-                raise ValidationError(f"cannot check image options for Flow's default model "
+                raise ValidationError(f"cannot check {kind} options for Flow's default model "
                                       f"{previous.model!r}", hint="choose a model with --model")
             check_options(kind, default, None, None, duration, resolution=resolution,
                           thinking=thinking)
         label = flow_model.label if flow_model else previous.model
         same_model = label == previous.model
         wanted = Defaults(label, aspect or previous.aspect, count or previous.count,
-                          resolution=resolution or (previous.resolution if same_model else None),
+                          # a video's resolution is only asked for in the message
+                          resolution=(resolution if kind == "image" else None)
+                          or (previous.resolution if same_model else None),
                           thinking=thinking or (previous.thinking if same_model else None))
         # the count may come from Flow's defaults
         _check_output(out, wanted.count, overwrite, into_folder=stem is not None)
@@ -314,7 +317,14 @@ async def flow_generate(
                 elif turn.quote_source == "chat":  # Flow asked in chat text, with no card
                     source = {"quote_source": "chat"}
                     warnings.append(CHAT_QUOTE_NOTE)
-                decision, wrong = decide(turn.quote, parse_plan(turn.text), expect, max_credits)
+                plan = parse_plan(turn.text)
+                decision, wrong = decide(turn.quote, plan, expect, max_credits)
+                if kind == "video" and resolution is not None and (
+                        problem := resolution_problem(turn.text, resolution, turn.quote,
+                                                      duration or plan.seconds)):
+                    wrong.append(problem)
+                    if decision is not Decision.QUOTE_ONLY:  # a bigger budget would not help
+                        decision = Decision.REJECT_MISMATCH
                 if kind == "image" and turn.chat_ask is not None:
                     if problem := _chat_ask_problem(turn.chat_ask, wanted):
                         wrong.append(problem)

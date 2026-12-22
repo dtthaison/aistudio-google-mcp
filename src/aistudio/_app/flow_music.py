@@ -37,14 +37,17 @@ from aistudio._media.save import free_name, write_file
 from aistudio.exceptions import (
     AIStudioError,
     AuthError,
+    BrowserError,
     NotFoundError,
     OverBudgetError,
     ServerError,
     ValidationError,
+    WindowClosedError,
 )
 from aistudio.paths import Profile
 
 SIGN_IN_WAIT_MS = 8000  # "Continue with Google" returns signed in after a few seconds (live)
+LOGIN_POLLS = 5
 LOAD_WAIT_MS = 3000  # the page refreshes an expired access token on load
 GOOGLE_SAVE = "/__api/auth/google/save"  # the page's hand-over of the Google sign-in
 GOOGLE_SAVE_TIMEOUT_S = 20.0
@@ -268,7 +271,15 @@ async def _signed_in_credits(ui: Any) -> int | None:
     status, text = await ui.music_api("GET", "/billing/credits")
     if status == 401:
         await ui.goto(SITE)
-        await ui.pause(LOAD_WAIT_MS)
+        for _ in range(LOGIN_POLLS):  # a slow page shows the button late
+            await ui.pause(LOAD_WAIT_MS)
+            try:
+                if await ui.visible("button", "Log in", exact=True):
+                    break
+            except WindowClosedError:
+                raise
+            except BrowserError:  # read in the middle of a redirect
+                continue
         if await ui.visible("button", "Log in", exact=True):
             await ui.activate("button", "Log in", exact=True)
             await ui.pause(1500)

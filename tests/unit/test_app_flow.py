@@ -312,7 +312,8 @@ async def test_image_defaults_name_files_by_their_bytes(logged_in_profile, tmp_p
 async def test_bad_inputs_fail_before_chrome(logged_in_profile, tmp_path):
     kw, _, opened = harness()
     for args in ({"prompt": "  "}, {"max_credits": -1}, {"project": "not-a-project"},
-                 {"model": "nano-banana-pro"}, {"duration": 7}):
+                 {"model": "nano-banana-pro"}, {"duration": 2}, {"duration": 16},
+                 {"model": "veo-3.1-fast"}):
         prompt = args.pop("prompt", "an apple")
         with pytest.raises(ValidationError):
             await flow_generate(logged_in_profile(), "video", prompt, out=tmp_path / "a.mp4",
@@ -436,9 +437,9 @@ async def test_project_links_with_a_query_string(logged_in_profile, tmp_path):
 
 
 async def test_duration_is_checked_against_the_default_model(logged_in_profile, tmp_path):
-    kw, pages, _ = harness(defaults=Defaults("Veo 3.1 - Quality", "16:9", 1, asks=True))
+    kw, pages, _ = harness(defaults=Defaults("Veo 3.1 - Lite", "16:9", 1, asks=True))
     with pytest.raises(ValidationError):
-        await flow_generate(logged_in_profile(), "video", "an apple", duration=6,
+        await flow_generate(logged_in_profile(), "video", "an apple", duration=10,
                             out=tmp_path / "a.mp4", **kw)
     assert not any(c[0] == "submit" for c in pages[0].calls)
 
@@ -446,9 +447,9 @@ async def test_duration_is_checked_against_the_default_model(logged_in_profile, 
 async def test_a_different_model_after_the_job_is_a_warning(logged_in_profile, tmp_path):
     kw, _, _ = harness(turn=AgentTurn("kick off this 1 video generation, costing 20 credits?",
                                       Quote(1, "video", 20)))
-    result = await flow_generate(logged_in_profile(), "video", "an apple", model="veo-3.1-fast",
+    result = await flow_generate(logged_in_profile(), "video", "an apple", model="omni-1.2-flash",
                                  max_credits=20, out=tmp_path / "a.mp4", **kw)
-    assert "Flow made the video with veo-3.1-lite, not veo-3.1-fast" in result["warnings"]
+    assert "Flow made the video with veo-3.1-lite, not omni-1.2-flash" in result["warnings"]
 
 
 
@@ -941,3 +942,26 @@ async def test_a_priced_chat_question_over_budget_is_declined(logged_in_profile,
                             duration=8, max_credits=5, out=tmp_path / "a.mp4", **kw)
     assert ("reject",) in pages[0].calls
     assert not any(c[0] == "chat yes" for c in pages[0].calls)
+
+
+@pytest.mark.parametrize("named, credits, budget, approved", [
+    ("at 360p resolution, ", 8, 24, True),
+    ("", 8, 24, False),
+    ("of grainy 360p footage, ", 24, 24, False),  # the prompt's own words, at the 720p price
+    ("", 24, 8, False),  # over budget too: a bigger budget is not the answer
+])
+async def test_a_360p_clip_is_approved_only_when_the_plan_is_360p(
+        logged_in_profile, tmp_path, named, credits, budget, approved):
+    # The message is the only place the resolution is set: an ignored 360p costs three times more.
+    kw, pages, _ = harness(turn=AgentTurn(
+        f"a video using Omni 1.2 Flash, {named}costing {credits} credits?",
+        Quote(1, "video", credits)))
+    run = flow_generate(logged_in_profile(), "video", "an apple", model="omni-1.2-flash",
+                        duration=8, resolution="360p", max_credits=budget, out=tmp_path / "a.mp4",
+                        **kw)
+    if approved:
+        await run
+    else:
+        with pytest.raises(PlanMismatchError):
+            await run
+    assert any(c[0] == "approve" for c in pages[0].calls) is approved

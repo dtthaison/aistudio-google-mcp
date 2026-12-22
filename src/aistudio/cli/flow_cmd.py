@@ -49,7 +49,14 @@ from aistudio._app.flow_tools import (
     flow_tool_use,
     flow_tools,
 )
-from aistudio._flow.models import ASPECTS, MODELS, RESOLUTIONS, THINKING_LEVELS, UPSCALE_SIZES
+from aistudio._flow.models import (
+    ASPECTS,
+    MODELS,
+    RESOLUTIONS,
+    THINKING_LEVELS,
+    UPSCALE_SIZES,
+    VIDEO_RESOLUTIONS,
+)
 from aistudio._flow.music import MAX_LENGTH_S, SONG_PRICE
 from aistudio._flow.music import MODELS as MUSIC_MODELS
 from aistudio.cli.error_handler import handle_errors
@@ -259,7 +266,12 @@ def _command(kind: str) -> click.Command:
         command = click.option("--start-frame",
                                help="Start frame: an image file or a Flow media id.")(command)
         command = click.option("--duration", type=int, help="Seconds (per the model: Veo "
-                               "3.1 Lite/Fast 4/6/8, Quality 8, Omni 4/6/8/10).")(command)
+                               "3.1 Lite 4/6/8, Omni 1.2 Flash 3 to 15; over 10 needs a "
+                               "Google AI plan).")(command)
+        command = click.option(
+            "--resolution", type=click.Choice(list(VIDEO_RESOLUTIONS)),
+            help="Output resolution (Omni 1.2 Flash only): 360p costs about a third of 720p.")(
+                command)
     if kind == "image":  # image tuning, upscale and batches are for images only
         command = click.option(
             "--start-at", type=click.IntRange(1),

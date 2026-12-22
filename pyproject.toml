@@ -14,7 +14,7 @@ dependencies = [
   "filelock>=3.13",
   "pyyaml>=6",
   # aistudio colab; the library needs Python 3.12+
-  "google-colab-cli>=0.8; python_version >= '3.12'",
+  "google-colab-cli>=0.8,<1; python_version >= '3.12'",
 ]
 
 [project.urls]

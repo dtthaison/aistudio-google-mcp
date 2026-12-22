@@ -84,7 +84,7 @@ def gemini() -> None:
 @click.option(
     "-m",
     "--model",
-    help='Model name or unique prefix/substring, e.g. "auto", "hydrogen", "neon".',
+    help='Model name or unique prefix/substring, e.g. "auto", "helium", "neon".',
 )
 @click.option(
     "--chat",
