@@ -1823,5 +1823,6 @@ made-up bodies of the same shape (`prompt_wire` in `tests/conftest.py`).
 - **The CLI missed its own finished clips.** Both `flow video` runs above were done in Flow about
   3 minutes in, but the CLI still waited when it was stopped at 590 s; why the page's polls did not
   carry them was not captured. The edit was missed because of its new model key. The CLI now asks
-  Flow itself every 20 s (`Zzl0ze` for the project's new clip, then `as29s` for its link) and
+  Flow itself every 20 s (`Zzl0ze` for a new clip when Start did not name it, then `as29s` for
+  each clip still without a link) and
   accepts any model key ending in `_edit`.

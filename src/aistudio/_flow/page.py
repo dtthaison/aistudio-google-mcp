@@ -15,10 +15,10 @@ import logging
 import re
 import time
 import uuid
-from collections.abc import Callable, Sequence
+from collections.abc import Awaitable, Callable, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any
+from typing import Any, TypeVar
 
 from aistudio._browser.ui import ResponseLog, Ui
 from aistudio._flow.models import ASPECTS, RESOLUTIONS, THINKING_LEVELS
@@ -73,6 +73,7 @@ from aistudio.exceptions import (
     WindowClosedError,
 )
 
+_T = TypeVar("_T")
 _LOG = logging.getLogger(__name__)
 log_debug = _LOG.debug  # a local ``log`` (a ResponseLog) shadows the module's logger
 
@@ -1814,8 +1815,7 @@ class FlowPage:
                 for media in media_records(method, payload):
                     take(media)
             if self._now() >= ask_at:
-                for media in await self._ask_for_job(seen, count, kind, only):
-                    take(media)
+                await self._ask_for_job(seen, count, kind, only, take)
                 ask_at = self._now() + FOLLOW_ASK_S
             ready = [m for m in seen.values()
                      if m.status == _DONE and (m.video_url if kind == "video" else m.image_url)]
@@ -1832,31 +1832,35 @@ class FlowPage:
         return FlowOutcome(list(seen.values()), credits, True)
 
     async def _ask_for_job(self, seen: dict[str, FlowMedia], count: int, kind: str,
-                           only: set[str] | None) -> list[FlowMedia]:
+                           only: set[str] | None, take: Callable[[FlowMedia], None]) -> None:
         """Read this job's media from Flow without the page's help. The project lists new media
-        without links; each one's own record has them. A failed read only skips one round: the
-        job is already paid."""
-        found: list[FlowMedia] = []
+        without links; each one's own record has them. A failed read only skips that read for one
+        round: the job is already paid."""
+        project = PROJECT_ID.search(self._ui.current_url())
+        videos = sum(1 for m in seen.values() if m.seconds or m.video_url)
+        if kind == "video" and only is None and videos < count and project:
+            contents = await self._read_or_none(self.read_contents(project.group(1)))
+            for media in contents.media if contents else []:
+                if media.seconds:  # only clips have a length (live): not an image or an upload
+                    take(media)
+        for media_id in sorted(set(seen) | (only or set())):
+            old = seen.get(media_id)
+            if old and (old.status == _FAILED or (old.status == _DONE and (
+                    old.video_url if kind == "video" else old.image_url))):
+                continue
+            record = await self._read_or_none(self.media_details(media_id))
+            if record is not None:
+                take(record)
+
+    @staticmethod
+    async def _read_or_none(read: Awaitable[_T]) -> _T | None:
         try:
-            ids = set(seen) | (only or set())
-            project = PROJECT_ID.search(self._ui.current_url())
-            if kind == "video" and only is None and len(seen) < count and project:
-                contents = await self.read_contents(project.group(1))
-                # an upload of this run is new too, but no model made it
-                found = [m for m in contents.media if m.model_key and not m.audio]
-            for media_id in sorted(ids):
-                old = seen.get(media_id)
-                if old and (old.status == _FAILED or (old.status == _DONE and (
-                        old.video_url if kind == "video" else old.image_url))):
-                    continue
-                record = await self.media_details(media_id)
-                if record is not None:
-                    found.append(record)
+            return await read
         except WindowClosedError:
             raise
         except BrowserError as exc:
             log_debug("could not ask Flow for the running job: %s", exc.message)
-        return found
+            return None
 
     async def _checked_one(self, kind, values, name, *, aspect: bool):
         for value in values:

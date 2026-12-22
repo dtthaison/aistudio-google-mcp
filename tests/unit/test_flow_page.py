@@ -844,7 +844,8 @@ async def test_follow_asks_flow_itself_when_the_page_stops_polling(fake_ui, monk
     bare, = media_records("as29s", record(status=3, with_links=False))
     full, = media_records("as29s", record(status=3))
     bare = dataclasses.replace(bare, model_key="macaron_cookie_t2v_3s_360p")
-    upload = dataclasses.replace(bare, media_id="upload", model_key=None)
+    image = dataclasses.replace(bare, media_id="image", seconds=None, model_key="GEM_PIX_2",
+                                status=4)  # the agent's own image: not this clip, nor its failure
     before = dataclasses.replace(bare, media_id="before")
     asked = []
 
@@ -852,10 +853,12 @@ async def test_follow_asks_flow_itself_when_the_page_stops_polling(fake_ui, monk
         asked.append("project")
         if len(asked) == 1:
             raise BrowserError("HTTP 500")  # one failed read never ends a paid wait
-        return ProjectContents({}, [upload, before, bare])
+        return ProjectContents({}, [image, before, bare])
 
     async def details(media_id):
         asked.append(media_id)
+        if asked.count(media_id) == 1:
+            raise BrowserError("HTTP 404")
         return full
 
     monkeypatch.setattr(page, "read_contents", contents)
@@ -864,7 +867,7 @@ async def test_follow_asks_flow_itself_when_the_page_stops_polling(fake_ui, monk
                                             known={"before"})
     assert [m.media_id for m in outcome.media] == [MEDIA] and not outcome.timed_out
     assert outcome.media[0].video_url
-    assert asked == ["project", "project", MEDIA]
+    assert asked == ["project", "project", MEDIA, MEDIA]
 
 
 @pytest.mark.parametrize("key, found", [("abra_edit", True), ("macaron_cookie_edit", True),
