@@ -19,10 +19,12 @@ from typing import Any
 from urllib.parse import quote
 
 from aistudio._browser.ui import CapturedResponse, ResponseLog, Ui
+from aistudio._rpc.rows.media import INTERACTION_METHOD  # what Lyria 4's page sends
 from aistudio.exceptions import BrowserError, ValidationError, WindowClosedError
 
 CHAT_URL = "https://aistudio.google.com/prompts/new_chat?model={model}"
 GENERATE_METHOD = "GenerateContent"
+SONG_TIMEOUT_S = 600.0  # a 58 s song took 80 s; Lyria 4 makes up to 5 minutes
 IMAGE_PROMPT = "Enter a prompt"
 MUSIC_EDITOR = re.compile(r"^Describe the music")
 MUSIC_PROMPT = "Prompt input"
@@ -56,8 +58,9 @@ def _url(model_id: str) -> str:
     return CHAT_URL.format(model=quote(model_id, safe="-._"))
 
 
-async def _await_generation(log: ResponseLog, kind: str, timeout_s: float) -> CapturedResponse:
-    response = await log.next(GENERATE_METHOD, timeout_s=timeout_s)
+async def _await_generation(log: ResponseLog, kind: str, timeout_s: float,
+                            method: str = GENERATE_METHOD) -> CapturedResponse:
+    response = await log.next(method, timeout_s=timeout_s)
     if response is None:
         raise BrowserError(f"no {kind} was generated within {timeout_s:.0f}s",
                            hint="it may still finish and be charged: check AI Studio before "
@@ -127,6 +130,7 @@ class MusicPage:
     def __init__(self, ui: Ui) -> None:
         self._ui = ui
         self._prompt: str | re.Pattern[str] = MUSIC_PROMPT
+        self._method = GENERATE_METHOD
 
     async def open(self, model_id: str) -> None:
         await self._ui.goto(_url(model_id))  # redirects to the music page
@@ -146,6 +150,7 @@ class MusicPage:
                                       hint="use a profile whose Google account has a plan")
             if boxed:  # Lyria 4: the box is there
                 self._prompt = MUSIC_EDITOR
+                self._method = INTERACTION_METHOD
                 return
             if button:
                 break
@@ -155,10 +160,12 @@ class MusicPage:
     async def set_prompt(self, text: str) -> None:
         await self._ui.fill("textbox", self._prompt, text)
 
-    async def run(self, *, timeout_s: float = 300.0) -> CapturedResponse:
+    async def run(self, *, timeout_s: float | None = None) -> CapturedResponse:
+        if timeout_s is None:
+            timeout_s = SONG_TIMEOUT_S if self._method == INTERACTION_METHOD else 300.0
         async with self._ui.responses() as log:
             await self._ui.click("button", GENERATE)
-            return await _await_generation(log, "music", timeout_s)
+            return await _await_generation(log, "music", timeout_s, self._method)
 
 
 class TranscribePage:

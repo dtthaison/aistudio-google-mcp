@@ -18,6 +18,7 @@ from aistudio._types.media import GeneratedMedia, MediaPart
 from aistudio.exceptions import SchemaDriftError, ServerError
 
 METHOD = "GenerateContent"
+INTERACTION_METHOD = "CreateInteractionStream"  # Lyria 4
 _FINISHED = 1
 _NOUNS = {"image": "an image", "audio": "audio"}
 _REPHRASE = {"image": 'rephrase the prompt, e.g. start with "Generate an image of …"',
@@ -72,6 +73,40 @@ def decode_media(response: Any, kind: str) -> GeneratedMedia:
     if finish != _FINISHED:
         raise _stopped(finish)
     return GeneratedMedia(parts=tuple(parts), text="".join(_texts(response)))
+
+
+def decode_interaction(response: Any) -> GeneratedMedia:
+    """A Lyria 4 song (live 2026-12-22): ``resp[0]`` is a list of events, and an event's ``[10]``
+    is ``[index, part]``. The part is ``[[text]]`` (the song's plan), ``[None, None, [7, base64]]``
+    (audio), or has an opaque signature at ``[6]``, which is ignored."""
+    events = opt_index(response, 0)
+    text, data = "", b""
+    for event in events if isinstance(events, list) else []:
+        words = opt_index(event, 10, 1, 0, 0)
+        if isinstance(words, str):
+            text += words
+        audio = opt_index(event, 10, 1, 2, 1)
+        if isinstance(audio, str):
+            try:
+                data += base64.b64decode(audio, validate=True)
+            except ValueError as exc:
+                raise SchemaDriftError(INTERACTION_METHOD, (), "base64 audio data") from exc
+    if not data:
+        shown = " ".join(text.split())
+        raise ServerError("AI Studio finished without a song"
+                          + (f": {shown[:300]}" if shown else ""), hint=_REPHRASE["audio"])
+    return GeneratedMedia(parts=(MediaPart(_audio_type(data), data),), text=text)
+
+
+def _audio_type(data: bytes) -> str:
+    """The reply names the format only by a number (7 for MP3), so read it from the data."""
+    if data[:4] == b"RIFF":
+        return "audio/wav"
+    if data[:4] == b"OggS":
+        return "audio/ogg"
+    if data[:3] == b"ID3" or (data[0] == 0xFF and data[1:2] and data[1] & 0xE0 == 0xE0):
+        return "audio/mpeg"
+    return "application/octet-stream"
 
 
 def _stopped(finish: int) -> ServerError:

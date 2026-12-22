@@ -7,9 +7,9 @@ import pytest
 import respx
 
 from aistudio._app.media import generate_image, generate_music, transcribe
-from aistudio._browser.media_pages import IMAGE_PROMPT, MUSIC_PROMPT
+from aistudio._browser.media_pages import IMAGE_PROMPT, MUSIC_EDITOR, MUSIC_PROMPT
 from aistudio._browser.ui import CapturedResponse
-from aistudio.exceptions import BotGuardError, ValidationError
+from aistudio.exceptions import BotGuardError, ServerError, ValidationError
 from tests.unit.test_app_media import browser_with, serve_catalog
 
 NOW = datetime(2026, 10, 7, 10, 15, 0)
@@ -705,12 +705,51 @@ def test_other_scripts_sentence_ends_split_lines():
     assert len(transcript_lines([segment])) == 3
 
 
-@pytest.mark.parametrize("model", ["lyria-4", "models/lyria-4", "Lyria-4-preview"])
-async def test_lyria_4_is_refused_before_anything_is_sent(logged_in_profile, model):
-    # Live 2026-12-22: a run used the quota, and the reply came through a call aistudio cannot read.
-    def never(*_args, **_kwargs):
-        raise AssertionError("opened something")
+def lyria_4(ui_of, audio=(MP3,), prompt="lofi", model="lyria-3.5", status=200):
+    """The Lyria 4 page and reply, in the live shape (2026-12-22), with synthetic audio."""
+    slot = [None] * 10
+    events = [[*slot, [None, [["# Quiet Rain"]]]], [*slot, [1, [*[None] * 6, ["c2lnbmF0dXJl"]]]],
+              *([*slot, [2, [None, None, [7, base64.b64encode(a).decode()]]]] for a in audio)]
+    body = json.dumps([events]) if status == 200 else INVALID
+    request = json.dumps([1, None, None, [[f"models/{model}"], [[[[[[[prompt]]]]]]]], "!token", 1])
+    return ui_of({"CreateInteractionStream": [CapturedResponse("CreateInteractionStream", status,
+                                                               body, request)]},
+                 visible={("textbox", MUSIC_EDITOR.pattern): [True]})
 
-    with pytest.raises(ValidationError, match="nothing was sent"):
-        await generate_music(logged_in_profile(), "lofi", model=model, client_factory=never,
-                             browser=never)
+
+@respx.mock
+async def test_a_lyria_4_song_is_saved(logged_in_profile, make_client, fake_ui, captured,
+                                       tmp_path):
+    serve_catalog(captured)
+    ui, out = lyria_4(fake_ui, audio=(MP3, b"more")), tmp_path / "song.mp3"
+    result = await run(generate_music, logged_in_profile(), "lofi", ui, [], make_client, out=out,
+                       model="lyria-3.5")  # the page's layout decides, not the id
+    assert result == {"files": [{"path": str(out), "mime_type": "audio/mpeg",
+                                 "bytes": len(MP3) + 4}],
+                      "model": "lyria-3.5", "text": "# Quiet Rain"}
+    assert out.read_bytes() == MP3 + b"more"
+
+
+@respx.mock
+async def test_a_lyria_4_song_for_another_prompt_is_kept_with_a_warning(
+        logged_in_profile, make_client, fake_ui, captured, tmp_path):
+    serve_catalog(captured)
+    out = tmp_path / "song.mp3"
+    result = await run(generate_music, logged_in_profile(), "lofi",
+                       lyria_4(fake_ui, prompt="metal"), [], make_client, out=out,
+                       model="lyria-3.5")
+    assert out.exists() and "'lofi' was not sent" in result["warnings"][0]
+
+
+@respx.mock
+@pytest.mark.parametrize("reply, error, text", [
+    ({"audio": ()}, ServerError, "without a song: # Quiet Rain"),
+    ({"status": 400}, ValidationError, "invalid argument")])
+async def test_a_lyria_4_reply_without_a_song_is_an_error(logged_in_profile, make_client, fake_ui,
+                                                          captured, tmp_path, reply, error, text):
+    serve_catalog(captured)
+    out = tmp_path / "song.mp3"
+    with pytest.raises(error, match=text):
+        await run(generate_music, logged_in_profile(), "lofi", lyria_4(fake_ui, **reply), [],
+                  make_client, out=out, model="lyria-3.5")
+    assert not out.exists()

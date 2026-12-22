@@ -22,7 +22,14 @@ from aistudio._media.save import free_name as _free_name
 from aistudio._media.save import write_file as _write
 from aistudio._media.wav import pcm_to_wav
 from aistudio._rpc import wire
-from aistudio._rpc.rows.media import Transcript, decode_media, decode_transcript, extension_for
+from aistudio._rpc.rows.media import (
+    INTERACTION_METHOD,
+    Transcript,
+    decode_interaction,
+    decode_media,
+    decode_transcript,
+    extension_for,
+)
 from aistudio._rpc.rows.speech import decode_speech
 from aistudio._transport.http import error_for_response
 from aistudio.client import AIStudioClient
@@ -157,12 +164,6 @@ async def generate_image(profile: Profile, prompt: str, *, model: str = DEFAULT_
 
 async def generate_music(profile: Profile, prompt: str, *, model: str = DEFAULT_MUSIC_MODEL,
                          **options: Any) -> dict[str, Any]:
-    if model.strip().removeprefix("models/").lower().startswith("lyria-4"):
-        # Its page sends CreateInteractionStream, whose reply is not known yet: a live run used
-        # the quota and got no file (findings, 2026-12-22).
-        raise ValidationError("aistudio cannot save a Lyria 4 song yet; nothing was sent",
-                              hint="use -m lyria-3.5 for a full song, or make it at "
-                                   "https://aistudio.google.com/new_music?model=lyria-4")
     return await _generate_media(profile, prompt, model=model, page_class=MusicPage,
                                  part_kind="audio", name="music", command="generate music",
                                  what="a music model", hint=_MUSIC_HINT, **options)
@@ -383,15 +384,20 @@ async def _generate_media(
     if captured.status >= 400:
         raise _refused(captured.status, captured.text, name)
     # The run is paid for by now: a mismatch is reported, never a reason to drop the result.
-    wrong = _mismatches(_sent(captured.request_body), model_id=model_id, text=prompt, voice=None,
-                        files=len(inputs) if inputs else None)
+    song = captured.method == INTERACTION_METHOD  # Lyria 4 has its own request and reply
+    sent = _sent(captured.request_body)
+    wrong = ([f"{name}: {_short(value)} was not sent"
+              for name, value in (("model", f"models/{model_id}"), ("text", prompt))
+              if not _contains(sent, value)] if song else
+             _mismatches(sent, model_id=model_id, text=prompt, voice=None,
+                         files=len(inputs) if inputs else None))
     warnings = ([f"the request AI Studio sent did not match ({'; '.join(wrong)}); the result was "
                  "kept, check it"] if wrong else [])
     try:
         body = wire.decode(captured.text)
     except ValueError as exc:  # truncated or non-JSON body
-        raise SchemaDriftError("GenerateContent", (), f"a JSON {name} response") from exc
-    media = decode_media(body, part_kind)
+        raise SchemaDriftError(captured.method, (), f"a JSON {name} response") from exc
+    media = decode_interaction(body) if song else decode_media(body, part_kind)
     files: list[dict[str, Any]] = []
     first: Path | None = None
     for index, part in enumerate(media.parts):

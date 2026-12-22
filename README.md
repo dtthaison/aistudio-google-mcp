@@ -383,8 +383,8 @@ takes no extra ingredients (not measured). New characters have no voice: set one
 - **AI Studio quota.** `generate`, `transcribe`, `app create` and `app prompt` use your
   account's quota. Catalog prices on 2026-10-07 were about $0.034 per image (the default
   model), $0.04 per music clip (`lyria-3-clip-preview`) and $0.08 per full song
-  (`-m lyria-3.5`). `lyria-4` ($0.10 per song) is refused for now: the CLI
-  cannot read its reply yet.
+  (`-m lyria-3.5`). `-m lyria-4` is $0.10 per song: 48 kHz, up to
+  5 minutes; say the length in the prompt.
   The Lyria models need an account with a Google AI plan.
 - **Flow credits.** Nothing is spent without `--max-credits`. A priced run without it only shows
   Flow's quote, and a quote above the budget is refused. Veo 3.1 Lite is about 10 credits a
