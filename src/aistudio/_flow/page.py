@@ -1841,7 +1841,8 @@ class FlowPage:
         if kind == "video" and only is None and videos < count and project:
             contents = await self._read_or_none(self.read_contents(project.group(1)))
             for media in contents.media if contents else []:
-                if media.seconds:  # only clips have a length (live): not an image or an upload
+                # images have no length and uploads no model (live): neither is this job's clip
+                if media.seconds and media.model_key and not media.audio:
                     take(media)
         for media_id in sorted(set(seen) | (only or set())):
             old = seen.get(media_id)

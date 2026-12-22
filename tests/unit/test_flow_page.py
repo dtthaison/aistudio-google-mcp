@@ -846,6 +846,7 @@ async def test_follow_asks_flow_itself_when_the_page_stops_polling(fake_ui, monk
     bare = dataclasses.replace(bare, model_key="macaron_cookie_t2v_3s_360p")
     image = dataclasses.replace(bare, media_id="image", seconds=None, model_key="GEM_PIX_2",
                                 status=4)  # the agent's own image: not this clip, nor its failure
+    upload = dataclasses.replace(bare, media_id="upload", model_key=None)
     before = dataclasses.replace(bare, media_id="before")
     asked = []
 
@@ -853,7 +854,7 @@ async def test_follow_asks_flow_itself_when_the_page_stops_polling(fake_ui, monk
         asked.append("project")
         if len(asked) == 1:
             raise BrowserError("HTTP 500")  # one failed read never ends a paid wait
-        return ProjectContents({}, [image, before, bare])
+        return ProjectContents({}, [image, upload, before, bare])
 
     async def details(media_id):
         asked.append(media_id)
