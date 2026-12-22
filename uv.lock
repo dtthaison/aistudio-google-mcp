@@ -43,7 +43,7 @@ dev = [
 requires-dist = [
     { name = "click", specifier = ">=8.2" },
     { name = "filelock", specifier = ">=3.13" },
-    { name = "google-colab-cli", marker = "python_full_version >= '3.12'", specifier = ">=0.8" },
+    { name = "google-colab-cli", marker = "python_full_version >= '3.12'", specifier = ">=0.8,<1" },
     { name = "httpx", specifier = ">=0.27" },
     { name = "mypy", marker = "extra == 'dev'", specifier = ">=1.13" },
     { name = "playwright", marker = "extra == 'browser'", specifier = ">=1.45" },

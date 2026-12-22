@@ -1,6 +1,6 @@
 import pytest
 
-from aistudio._browser.ui import VIEWPORT, PlaywrightUi, open_browser
+from aistudio._browser.ui import LOAD_GRACE_MS, VIEWPORT, PlaywrightUi, open_browser
 from aistudio.exceptions import AuthError, BrowserError
 from aistudio.paths import get_profile
 
@@ -274,12 +274,28 @@ async def test_a_signed_out_profile_is_an_auth_error_not_a_ui_change():
 
 async def test_navigation_failures_are_browser_errors():
     class Broken(Page):
-        async def goto(self, url):
+        async def goto(self, url, **_):
             raise RuntimeError("net::ERR_INTERNET_DISCONNECTED")
 
     with pytest.raises(BrowserError) as info:
         await PlaywrightUi(Broken()).goto("https://aistudio.google.com/apps")
     assert "ERR_INTERNET_DISCONNECTED" in info.value.message
+
+
+async def test_a_page_still_loading_media_counts_as_open():
+    # Live 2026-12-22: Flow never fired "load" within 30 s over a slow proxy.
+    class Slow(Page):
+        async def goto(self, url, *, wait_until, timeout):
+            assert wait_until == "domcontentloaded"
+            self.url = url
+
+        async def wait_for_load_state(self, state, *, timeout):
+            assert (state, timeout) == ("load", LOAD_GRACE_MS)
+            raise RuntimeError("Timeout exceeded")
+
+    page = Slow()
+    await PlaywrightUi(page).goto("https://flow.google.com/")
+    assert page.url == "https://flow.google.com/"
 
 
 

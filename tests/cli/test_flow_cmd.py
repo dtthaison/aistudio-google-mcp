@@ -32,7 +32,8 @@ def test_flow_video_passes_every_option(logged_in_profile, monkeypatch, tmp_path
     assert json.loads(res.stdout) == DONE
     assert calls[0] == (("video", "an apple"), {
         "model": "veo-3.1-lite", "aspect": "9:16", "count": 1, "duration": 8, "max_credits": 10,
-        "project": "p1", "out": out, "overwrite": True, "timeout_s": 300.0, "visible": True,
+        "resolution": None, "project": "p1", "out": out, "overwrite": True,
+        "timeout_s": 300.0, "visible": True,
         "start_frame": None, "end_frame": None, "ingredients": [], "i_have_rights": False,
         "characters": [], "on_start": None})
 

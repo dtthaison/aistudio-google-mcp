@@ -69,11 +69,11 @@ quotes and write each `'` as `'\''`.
 | Image (uses quota, about $0.034; minimized Chrome) | `aistudio generate image --prompt-file <file> [-m <images model>] -o out.jpg --json` |
 | Edit or combine images (same price) | the same command plus `--image <file>` (repeatable) |
 | Speech to text (uses quota, a fraction of a cent per short clip) | `aistudio transcribe <audio file> [--timestamps] [--diarize] [--vocabulary '<names>'] -o out.txt --json` |
-| Music (uses quota, $0.04 a clip / $0.08 a song; minimized Chrome; writes .mp3) | `aistudio generate music --prompt-file <file> [-m lyria-3.5] -o out.mp3 --json` |
+| Music (uses quota, $0.04 a clip / $0.08 a song / $0.10 on `lyria-4`; needs a Google AI plan; minimized Chrome; writes .mp3) | `aistudio generate music --prompt-file <file> [-m lyria-3.5\|lyria-4] -o out.mp3 --json` |
 | What paid commands spent (free; local file, no browser) | `aistudio spend [--since 1h\|7d\|2026-11-01] [--command flow] --json`: `entries` (time, command, model, `status` done/timeout/failed, `credits_spent`, `max_credits`, media ids, output paths, job or project link) and `totals` per unit (`flow_credits`, `flow_music_credits`, `usd_estimate`) |
 | Flow credits left (free; minimized Chrome) | `aistudio flow credits --json` (`--music` for Flow Music's own credits) |
 | Every account's Flow credits and Colab compute units in one table (free; opens each logged-in profile's browser one after another for Flow; never opens a Colab sign-in) | `aistudio usage [--no-flow] [--no-colab] [--json]`: `accounts[]` (`name`, `profile`, `current`, `flow_credits`, `flow_error`, `colab_units`, `colab_rate_per_hour`, `colab_active`, `colab_error`) and `totals` (`flow_credits`, `colab_units`, `colab_rate_per_hour`, `colab_active`) |
-| Chat with the Gemini app (gemini.google.com; uses the account's Gemini app daily limits, no credits, minimized Chrome; adds or continues a conversation in the user's Gemini history) | `aistudio gemini chat --prompt-file <file> [--model auto\|hydrogen\|neon\|carbon] [--chat <c_hex\|hex\|url>] [--timeout 300] --json` -> `{"chat_id", "url", "model", "prompt", "text", "warnings"}` |
+| Chat with the Gemini app (gemini.google.com; uses the account's Gemini app daily limits, no credits, minimized Chrome; adds or continues a conversation in the user's Gemini history) | `aistudio gemini chat --prompt-file <file> [--model auto\|helium\|neon\|carbon] [--chat <c_hex\|hex\|url>] [--timeout 300] --json` -> `{"chat_id", "url", "model", "prompt", "text", "warnings"}` |
 | Song with Google Flow Music (flowmusic.app; **5 Flow Music credits, no quote from Flow Music**; writes .m4a, or .wav with `--wav`) | `aistudio flow music --prompt-file <file> [--lyrics-file <file>] [--length SECONDS] [--bpm N] [--seed N] [--title T] [-m 'Lyria 3.5'\|'Lyria 3 Pro'] --max-credits 5 -o song.m4a --json`; without `--max-credits` it only reports the price. No lyrics means an instrumental |
 | Flow Music library (free; minimized Chrome): your songs with id, title, created, seconds, status (`done`, `in_progress`, `failed`) and `has_lyrics` | `aistudio flow music list [--search T] --json` |
 | One Flow Music song's prompt and lyrics (free) | `aistudio flow music get <song-id> --json` |
@@ -365,7 +365,7 @@ quotes and write each `'` as `'\''`.
 - **Gemini app (`aistudio gemini`).** Uses the profile's signed-in browser on `gemini.google.com`
   (no API key, no Flow credits; uses the account's Gemini app limits). Write user prompts to a file
   and pass `--prompt-file <file>`. `--model` matches case-insensitively by name or a unique
-  prefix/substring (`auto`, `hydrogen`, `neon`, `carbon`); models gated behind a higher Gemini plan
+  prefix/substring (`auto`, `helium`, `neon`, `carbon`); models gated behind a higher Gemini plan
   (e.g. `4 Carbon` on a Pro account) fail with `VALIDATION_ERROR` before sending anything. If
   Gemini shows its first-run notice (`.interstitial-tos-container`, "Let's get started … Chats help
   train generative AI"), aistudio warns in `warnings` and **never presses "Get started"** — never
@@ -449,7 +449,8 @@ fixed inputs, not from Flow remembering.
    or the face out of frame with the line spoken off-screen, got through.
 
    Quote first and ask (the rules above). Draft on Veo 3.1 Lite (10 credits a clip, measured for
-   both); Fast is about 20 and Quality about 100, so upgrade only approved shots.
+   both); Omni 1.2 Flash is 3 credits a second at 720p (6 a second past 10 s, up to
+   15 s) and about a third of that with `--resolution 360p`.
    - Same shot continuing: `flow extend <last clip> '<prompt>' --duration 4` (quote first: 3
      credits a second; ask before passing `--max-credits`).
    - New angle in the same moment: `flow frame save <clip>` and pass the frame as

@@ -332,7 +332,7 @@ aistudio gemini chats --search websocket       # your conversations, newest firs
 aistudio gemini get c_cc31a325c61f6967         # one conversation's turns, oldest first (free)
 ```
 
-- `--model` matches case-insensitively by name or a unique prefix/substring (`auto`, `hydrogen`,
+- `--model` matches case-insensitively by name or a unique prefix/substring (`auto`, `helium`,
   `neon`, `carbon`; omitted keeps the model currently chosen on the page). Models gated behind a
   higher Gemini plan are refused before anything is sent.
 - `--chat` accepts `c_<hex>`, bare `<hex>`, or a `https://gemini.google.com/app/<hex>` URL.
@@ -382,11 +382,14 @@ takes no extra ingredients (not measured). New characters have no voice: set one
 
 - **AI Studio quota.** `generate`, `transcribe`, `app create` and `app prompt` use your
   account's quota. Catalog prices on 2026-10-07 were about $0.034 per image (the default
-  model), $0.04 per music clip (`lyria-3-clip-preview`) and $0.08 per full song
-  (`-m lyria-3.5`).
+  model), $0.04 per music clip (`lyria-3-clip-preview`), $0.08 per full song
+  (`-m lyria-3.5`) and, since 2026-12-15, $0.10 per song on `-m lyria-4` (up to 5 minutes).
+  The Lyria models need an account with a Google AI plan.
 - **Flow credits.** Nothing is spent without `--max-credits`. A priced run without it only shows
-  Flow's quote, and a quote above the budget is refused. Veo 3.1 Lite is about 10 credits, Fast
-  20 and Quality 100. For `flow image`, Flow quotes in chat before generating ("Confirm before
+  Flow's quote, and a quote above the budget is refused. Veo 3.1 Lite is about 10 credits a
+  clip. Omni 1.2 Flash makes 3 to 15 seconds: 3 credits a second at 720p up to 10 s and 6 for
+  each second after that; `--resolution 360p` costs about a third. Flow retired Omni 1.1 Flash,
+  Veo 3.1 Fast and Veo 3.1 Quality on 2026-12-05. For `flow image`, Flow quotes in chat before generating ("Confirm before
   generating" must stay set to Always); 0-credit asks are answered yes when they match (Nano
   Banana 3 and Nano Banana 2.1 cost 0 credits as of 2026-12-12; Nano Banana Pro is retired for
   `flow image`, and Nano Banana 2 Lite is refused there because Flow saves 2.1 instead).

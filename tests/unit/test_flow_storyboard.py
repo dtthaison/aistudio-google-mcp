@@ -82,13 +82,13 @@ def test_compose_adds_a_full_stop_only_when_the_prompt_has_no_ending():
 
 
 def test_defaults_can_be_set_at_the_top_and_per_shot():
-    data = board(model="veo-3.1-fast", duration=6, aspect="9:16")
-    data["shots"][0].update(model="veo-3.1-quality", duration=8)
+    data = board(model="veo-3.1-lite", duration=6, aspect="9:16")
+    data["shots"][0].update(model="omni-1.2-flash", duration=8)
     sb = parse_storyboard(data)
     assert (sb.shots[0].model, sb.shots[0].duration, sb.shots[0].aspect) == (
-        "veo-3.1-quality", 8, "9:16")
+        "omni-1.2-flash", 8, "9:16")
     assert sb.shots[1].model == EXTEND_MODEL and sb.shots[1].duration == DEFAULT_EXTEND_DURATION
-    assert sb.shots[3].duration == 6 and sb.shots[3].model == "veo-3.1-fast"
+    assert sb.shots[3].duration == 6 and sb.shots[3].model == "veo-3.1-lite"
     # the saved frame and the plate follow the video's aspect
     assert sb.locations[0].aspect == "9:16"
 
@@ -225,7 +225,7 @@ def test_an_extension_carries_only_a_prompt_a_line_and_an_optional_length():
 
 
 def test_extending_works_after_veo_and_omni_clips():
-    for model in ("veo-3.1-lite", "omni-1.1-flash", "omni-1.2-flash"):
+    for model in ("veo-3.1-lite", "omni-1.2-flash"):
         data = board()
         data["shots"][0].update(model=model, duration=8)
         sb = parse_storyboard(data)
@@ -276,8 +276,9 @@ def test_stitch_trims_are_whole_seconds_within_the_clip():
 
 
 def test_model_duration_and_aspect_are_checked_like_flow_video():
-    assert any("veo-3.1-quality" in p and "8" in p for p in problems(
-        board(model="veo-3.1-quality", duration=4)))
+    assert any("veo-3.1-lite" in p and "8" in p for p in problems(
+        board(model="veo-3.1-lite", duration=10)))
+    assert any("retired" in p for p in problems(board(model="veo-3.1-quality")))
     assert any("5:4" in p for p in problems(board(aspect="5:4")))
     assert any("nano-banana" in p for p in problems(board(model="nano-banana-2.1")))
     assert any("duration" in p for p in problems(board(duration="8")))

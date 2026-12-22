@@ -172,14 +172,16 @@ async def flow_generate(
         if flow_model is None:
             default = model_by_label(previous.model)
             if default is None and (resolution is not None or thinking is not None):
-                raise ValidationError(f"cannot check image options for Flow's default model "
+                raise ValidationError(f"cannot check {kind} options for Flow's default model "
                                       f"{previous.model!r}", hint="choose a model with --model")
             check_options(kind, default, None, None, duration, resolution=resolution,
                           thinking=thinking)
         label = flow_model.label if flow_model else previous.model
         same_model = label == previous.model
         wanted = Defaults(label, aspect or previous.aspect, count or previous.count,
-                          resolution=resolution or (previous.resolution if same_model else None),
+                          # a video's resolution is only asked for in the message
+                          resolution=(resolution if kind == "image" else None)
+                          or (previous.resolution if same_model else None),
                           thinking=thinking or (previous.thinking if same_model else None))
         # the count may come from Flow's defaults
         _check_output(out, wanted.count, overwrite, into_folder=stem is not None)

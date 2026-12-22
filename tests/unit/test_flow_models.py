@@ -2,6 +2,7 @@ import pytest
 
 from aistudio._flow.models import (
     ASPECTS,
+    RETIRED_VIDEO_MODELS,
     Decision,
     Expect,
     check_options,
@@ -9,6 +10,7 @@ from aistudio._flow.models import (
     decide,
     find_model,
     instruction,
+    label_to_id,
 )
 from aistudio._flow.rows import Plan, Quote
 from aistudio.exceptions import ValidationError
@@ -44,7 +46,7 @@ def test_nano_banana_2_lite_is_refused_for_flow_image():
 
 
 @pytest.mark.parametrize("kind,model,aspect,count,duration", [
-    ("video", "veo-3.1-quality", None, None, 4),   # Quality is 8 s only
+    ("video", "veo-3.1-lite", None, None, 10),     # Lite is 4, 6 or 8 s
     ("video", None, "4:3", None, None),            # video is 16:9 or 9:16
     ("image", None, None, 5, None),                # 1-4 outputs
     ("image", None, None, None, 8),                # images have no length
@@ -56,7 +58,15 @@ def test_check_options_rejects_what_flow_does_not_offer(kind, model, aspect, cou
 
 def test_omni_1_2_flash_is_a_video_model():
     omni = find_model("omni-1.2-flash", "video")
-    assert (omni.label, omni.durations) == ("Omni 1.2 Flash", (4, 6, 8, 10))
+    assert (omni.label, omni.durations) == ("Omni 1.2 Flash", tuple(range(3, 16)))
+
+
+@pytest.mark.parametrize("model", ["omni-1.1-flash", "veo-3.1-fast", "veo-3.1-quality"])
+def test_video_models_flow_retired_are_refused_but_still_name_old_clips(model):
+    with pytest.raises(ValidationError) as info:
+        find_model(model, "video")
+    assert "retired" in info.value.message and "omni-1.2-flash" in info.value.hint
+    assert label_to_id(RETIRED_VIDEO_MODELS[model]) == model
 
 
 def test_check_options_accepts_valid_choices():
@@ -77,6 +87,11 @@ def test_image_aspects_and_model_tuning_options():
     with pytest.raises(ValidationError) as info:
         check_options("image", nb21, "1:1", 1, None, resolution="2k")
     assert info.value.hint and "nano-banana-3" in info.value.hint
+    omni = find_model("omni-1.2-flash", "video")
+    check_options("video", omni, "16:9", 1, 15, resolution="360p")
+    with pytest.raises(ValidationError) as info:
+        check_options("video", LITE, "16:9", 1, 8, resolution="360p")
+    assert info.value.hint == "choose a model that supports it: omni-1.2-flash"
     for bad in ({"resolution": "4k"}, {"thinking": "off"}):
         with pytest.raises(ValidationError):
             check_options("image", nb3, "1:1", 1, None, **bad)

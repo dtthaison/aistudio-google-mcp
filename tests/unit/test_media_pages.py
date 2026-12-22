@@ -7,6 +7,7 @@ from aistudio._browser.media_pages import (
     IMAGE_PROMPT,
     MUSIC_EDITOR,
     MUSIC_PROMPT,
+    PLAN_LOCK,
     REMOVE_MEDIA,
     RIGHTS_AGREE,
     RUN,
@@ -37,7 +38,8 @@ async def test_image_page_opens_the_model_fills_and_presses_run(fake_ui):
 
 
 async def test_music_page_opens_the_editor_and_clicks_generate(fake_ui):
-    ui = fake_ui({"GenerateContent": [RESPONSE]})
+    ui = fake_ui({"GenerateContent": [RESPONSE]},
+                 visible={("button", MUSIC_EDITOR.pattern): [True]})
     page = MusicPage(ui)
     await page.open("lyria-3-clip-preview")
     await page.set_prompt("calm piano")
@@ -46,8 +48,35 @@ async def test_music_page_opens_the_editor_and_clicks_generate(fake_ui):
         ("goto", CHAT_URL.format(model="lyria-3-clip-preview")),
         ("click", "button", MUSIC_EDITOR.pattern, 0),
         ("fill", "textbox", MUSIC_PROMPT, "calm piano"),
-        ("click", "button", GENERATE, 0),
+        ("click", "button", GENERATE.pattern, 0),
     ]
+
+
+async def test_music_page_types_into_lyria_4s_open_prompt_box(fake_ui):
+    # Live 2026-12-22: Lyria 4's page shows the box itself, and its button reads "Generate Ctrl".
+    ui = fake_ui({"GenerateContent": [RESPONSE]},
+                 visible={("textbox", MUSIC_EDITOR.pattern): [False, True]})
+    page = MusicPage(ui)
+    await page.open("lyria-4")
+    await page.set_prompt("calm piano")
+    assert await page.run() is RESPONSE
+    assert [op for op in ui.ops if op[0] in ("click", "fill")] == [
+        ("fill", "textbox", MUSIC_EDITOR.pattern, "calm piano"),
+        ("click", "button", GENERATE.pattern, 0),
+    ]
+
+
+async def test_music_page_says_when_the_account_needs_a_plan(fake_ui):
+    ui = fake_ui(visible={("heading", PLAN_LOCK.pattern): [True]})
+    with pytest.raises(ValidationError) as info:
+        await MusicPage(ui).open("lyria-4")
+    assert "plan" in info.value.message and "nothing was generated" in info.value.message
+
+
+@pytest.mark.parametrize("name,ok", [("Generate", True), ("Generate Ctrl", True),
+                                     ("Generate a 90s rock song", False)])
+def test_generate_matches_the_button_not_a_suggestion(name, ok):
+    assert bool(GENERATE.search(name)) is ok
 
 
 def test_model_ids_are_url_quoted():
@@ -103,7 +132,7 @@ async def test_transcribe_page_sets_options_then_runs(fake_ui):
     assert pressed == [("activate", "switch", "Speaker labels", 0),
                        ("activate", "switch", "Smart transcription", 0)]
     assert ("fill", "textbox", "Custom vocabulary", "Yuri Handmade, amigurumi") in ui.ops
-    assert ("click", "button", TRANSCRIBE, 0) in ui.ops
+    assert ("click", "button", TRANSCRIBE.pattern, 0) in ui.ops
 
 
 

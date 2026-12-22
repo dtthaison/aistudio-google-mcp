@@ -15,9 +15,14 @@ ASPECTS = {
 }
 COUNTS = (1, 2, 3, 4)
 RESOLUTIONS = ("1k", "2k")
+VIDEO_RESOLUTIONS = ("360p", "720p")  # asked for in the message; Flow has no setting for it
 THINKING_LEVELS = ("low", "medium", "high")
 UPSCALE_SIZES = ("2k", "4k", "8k")
 RETIRED_IMAGE_MODEL = "nano-banana-pro"
+# Gone from Flow's video picker (live 2026-12-22; the radios said "Leaving Dec 5"). Their labels
+# still name the model of clips made before.
+RETIRED_VIDEO_MODELS = {"omni-1.1-flash": "Omni 1.1 Flash", "veo-3.1-fast": "Veo 3.1 - Fast",
+                        "veo-3.1-quality": "Veo 3.1 - Quality"}
 UNSAVED_IMAGE_MODEL = "nano-banana-2-lite"
 
 
@@ -32,11 +37,9 @@ class FlowModel:
 
 
 MODELS = (
-    FlowModel("omni-1.1-flash", "Omni 1.1 Flash", "video", (4, 6, 8, 10)),
-    FlowModel("omni-1.2-flash", "Omni 1.2 Flash", "video", (4, 6, 8, 10)),
+    FlowModel("omni-1.2-flash", "Omni 1.2 Flash", "video", tuple(range(3, 16)),
+              resolutions=VIDEO_RESOLUTIONS),
     FlowModel("veo-3.1-lite", "Veo 3.1 - Lite", "video", (4, 6, 8)),
-    FlowModel("veo-3.1-fast", "Veo 3.1 - Fast", "video", (4, 6, 8)),
-    FlowModel("veo-3.1-quality", "Veo 3.1 - Quality", "video", (8,)),
     FlowModel("nano-banana-2.1", "Nano Banana 2.1", "image", thinking_levels=THINKING_LEVELS),
     FlowModel("nano-banana-3", "Nano Banana 3", "image", resolutions=RESOLUTIONS,
               thinking_levels=THINKING_LEVELS),
@@ -60,7 +63,9 @@ def _character_id(label: str) -> str | None:
 def label_to_id(label: str) -> str:
     """The CLI id for a picker label; the label itself when aistudio does not know it."""
     model = model_by_label(label)
-    return model.id if model else (_character_id(label) or label)
+    retired = next((i for i, shown in RETIRED_VIDEO_MODELS.items()
+                    if _norm(shown) == _norm(label)), None)
+    return model.id if model else (retired or _character_id(label) or label)
 
 
 def find_model(model_id: str, kind: str) -> FlowModel:
@@ -68,6 +73,9 @@ def find_model(model_id: str, kind: str) -> FlowModel:
     if kind == "image" and wanted == RETIRED_IMAGE_MODEL:
         raise ValidationError("Flow retired Nano Banana Pro for image generation in Dec 2026",
                               hint="use -m nano-banana-3")
+    if kind == "video" and wanted in RETIRED_VIDEO_MODELS:
+        raise ValidationError(f"Flow retired {RETIRED_VIDEO_MODELS[wanted]} on December 5, 2026",
+                              hint="use -m omni-1.2-flash or -m veo-3.1-lite")
     if kind == "image" and wanted == UNSAVED_IMAGE_MODEL:
         raise ValidationError(
             "Flow lists Nano Banana 2 Lite as an image default but saves Nano Banana 2.1 instead",
@@ -93,23 +101,24 @@ def check_options(kind: str, model: FlowModel | None, aspect: str | None, count:
     if duration is not None:
         if kind == "image":
             raise ValidationError("images have no --duration")
-        allowed = model.durations if model else (4, 6, 8, 10)
+        allowed = model.durations if model else tuple(range(3, 16))
         if duration not in allowed:
             name = model.id if model else "Flow"
             raise ValidationError(f"{name} makes {', '.join(map(str, allowed))}-second videos, "
                                   f"not {duration}")
     for option, value, choices, supported in (
-        ("resolution", resolution, RESOLUTIONS, model.resolutions if model else ()),
+        ("resolution", resolution, VIDEO_RESOLUTIONS if kind == "video" else RESOLUTIONS,
+         model.resolutions if model else ()),
         ("thinking", thinking, THINKING_LEVELS, model.thinking_levels if model else ()),
     ):
         if value is None:
             continue
-        if kind != "image":
+        if kind != "image" and option == "thinking":
             raise ValidationError(f"--{option} is only available for Flow images")
         if value not in choices:
             raise ValidationError(f"--{option} must be one of {', '.join(choices)}")
         if model is not None and value not in supported:
-            offered = ", ".join(m.id for m in MODELS if (
+            offered = ", ".join(m.id for m in MODELS if m.kind == kind and (
                 m.resolutions if option == "resolution" else m.thinking_levels))
             raise ValidationError(f"{model.label} does not support --{option}",
                                   hint=f"choose a model that supports it: {offered}")

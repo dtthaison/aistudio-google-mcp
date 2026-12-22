@@ -158,9 +158,10 @@ def voices_list(state: CliState, search: str | None, json_output: bool) -> None:
 @click.option("-m", "--model", default=DEFAULT_TRANSCRIBE_MODEL, show_default=True,
               help='A transcription model (see "aistudio models list --category audio").')
 @click.option("--timestamps/--no-timestamps", default=None,
-              help="Word timestamps (AI Studio turns them on by default).")
+              help="Word timestamps (default: AI Studio's own setting, on).")
 @click.option("--diarize/--no-diarize", default=None,
-              help="Speaker labels (AI Studio turns them on by default).")
+              help="Speaker labels (default: AI Studio's own setting; on for "
+                   "gemini-3.5-transcribe, off for gemini-transcribe-1).")
 @click.option("--smart/--no-smart", default=None,
               help="Smart transcription (default: AI Studio's own setting).")
 @click.option("--vocabulary", default="",

@@ -4,8 +4,9 @@ Mapped by the free probes in docs/wire/findings.md ("Image and music generation"
 image model opens the chat page with an image prompt box, and its Run button runs it. Input
 images (edits) and audio (transcription) go through the page's file input; each shows a
 "Remove media" chip (findings, "AI Studio transcription and image editing"). A Lyria model's
-chat URL redirects to the music page. Its prompt sits behind a "Describe the music…" button,
-and it runs from "Generate" (⌘↵ does nothing there). Both send ``GenerateContent``.
+chat URL redirects to the music page. Its prompt sits behind a "Describe the music…" button
+(Lyria 3 and 3.5) or is a box of that name (Lyria 4, live 2026-12-22), and it runs from
+"Generate" (⌘↵ does nothing there). Both send ``GenerateContent``.
 """
 
 from __future__ import annotations
@@ -25,7 +26,10 @@ GENERATE_METHOD = "GenerateContent"
 IMAGE_PROMPT = "Enter a prompt"
 MUSIC_EDITOR = re.compile(r"^Describe the music")
 MUSIC_PROMPT = "Prompt input"
-GENERATE = "Generate"
+GENERATE = re.compile(r"^Generate(\s+(Ctrl|⌘|keyboard_).*)?$")  # Lyria 4's reads "Generate Ctrl"
+PLAN_LOCK = re.compile(r"^Unlock Lyria")  # the heading an account without a Google AI plan gets
+MUSIC_POLLS = 60
+MUSIC_POLL_MS = 500
 FILE_INPUT = "input[type=file]"
 REMOVE_MEDIA = "Remove media"  # one chip per attached file
 # Live 2026-11-15: setting a file opens "Start creating with media in Google AI Studio", which
@@ -34,7 +38,7 @@ REMOVE_MEDIA = "Remove media"  # one chip per attached file
 RIGHTS_AGREE = re.compile(r"^(Agree to the copyright acknowledgement|Acknowledge)$")
 RIGHTS_HINT = ("pass --i-have-rights if you have the necessary rights to the file, or answer "
                "AI Studio once yourself with --visible; nothing was generated")
-TRANSCRIBE = "Transcribe"
+TRANSCRIBE = re.compile(r"^Transcribe(\s+(Ctrl|⌘|keyboard_).*)?$")
 # Sent with these types (live: as video/* the page took neither; as audio both transcribed)
 AUDIO_TYPES = {".mp4": "audio/mp4", ".webm": "audio/webm"}
 # Relabelled files go as one in-memory upload, and Playwright refuses buffers over 50 MB
@@ -122,17 +126,29 @@ class ImagePage:
 class MusicPage:
     def __init__(self, ui: Ui) -> None:
         self._ui = ui
+        self._prompt: str | re.Pattern[str] = MUSIC_PROMPT
 
     async def open(self, model_id: str) -> None:
         await self._ui.goto(_url(model_id))  # redirects to the music page
+        for _ in range(MUSIC_POLLS):
+            if await self._ui.visible("heading", PLAN_LOCK):
+                raise ValidationError(f"AI Studio offers {model_id} only with a Google AI plan "
+                                      "(or an API key); nothing was generated",
+                                      hint="use a profile whose Google account has a plan")
+            if await self._ui.visible("textbox", MUSIC_EDITOR):  # Lyria 4: the box is there
+                self._prompt = MUSIC_EDITOR
+                return
+            if await self._ui.visible("button", MUSIC_EDITOR):
+                break
+            await self._ui.pause(MUSIC_POLL_MS)
         await self._ui.click("button", MUSIC_EDITOR)  # reveals the prompt box
 
     async def set_prompt(self, text: str) -> None:
-        await self._ui.fill("textbox", MUSIC_PROMPT, text)
+        await self._ui.fill("textbox", self._prompt, text)
 
     async def run(self, *, timeout_s: float = 300.0) -> CapturedResponse:
         async with self._ui.responses() as log:
-            await self._ui.click("button", GENERATE, exact=True)
+            await self._ui.click("button", GENERATE)
             return await _await_generation(log, "music", timeout_s)
 
 
@@ -166,5 +182,5 @@ class TranscribePage:
 
     async def run(self, *, timeout_s: float = 300.0) -> CapturedResponse:
         async with self._ui.responses() as log:
-            await self._ui.click("button", TRANSCRIBE, exact=True)
+            await self._ui.click("button", TRANSCRIBE)
             return await _await_generation(log, "transcription", timeout_s)

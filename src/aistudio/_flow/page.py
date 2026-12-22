@@ -77,6 +77,7 @@ _LOG = logging.getLogger(__name__)
 log_debug = _LOG.debug  # a local ``log`` (a ResponseLog) shadows the module's logger
 
 HOME_URL = "https://flow.google.com/"
+PAGE_READY_S = 60.0  # a Flow page's own box after opening it (over 30 s live on 2026-12-22)
 PROJECT_URL = "https://flow.google.com/project/{id}"
 CREATE_TOOL_URL = "https://flow.google.com/project/{id}/create-tool"
 TOOL_URL = "https://flow.google.com/project/{project}/tool/{tool}"
@@ -438,7 +439,7 @@ class FlowPage:
     async def open_project(self, project_id: str) -> None:
         await self._ui.goto(PROJECT_URL.format(id=project_id))
         try:
-            await self._ui.wait_for(PROMPT_EDITOR, timeout_s=30.0)
+            await self._ui.wait_for(PROMPT_EDITOR, timeout_s=PAGE_READY_S)
         except BrowserError as exc:
             raise NotFoundError(f"Flow project {project_id} did not open",
                                 hint="check the id, or leave out --project") from exc
@@ -999,7 +1000,7 @@ class FlowPage:
         """Send ``text`` to the Tool agent at ``url`` and wait until it has really finished."""
         text = " ".join(text.split())  # Enter sends, so a line break would cut the description
         await self._ui.goto(url)
-        await self._ui.wait_for(TOOL_EDITOR, timeout_s=30.0)
+        await self._ui.wait_for(TOOL_EDITOR, timeout_s=PAGE_READY_S)
         await self._ui.type_text(TOOL_EDITOR, text)
         await self._wait_for_prompt(TOOL_EDITOR, text)
         await self._ui.activate("button", START, exact=True)
@@ -1260,13 +1261,13 @@ class FlowPage:
     async def open_character(self, project_id: str) -> str:
         """Open the character page and return the image model it will use (its picker)."""
         await self._ui.goto(f"{PROJECT_URL.format(id=project_id)}/character")
-        await self._ui.wait_for(EDITOR_ANY, timeout_s=30.0)
+        await self._ui.wait_for(EDITOR_ANY, timeout_s=PAGE_READY_S)
         return _label(await self._ui.inner_text("button", CHARACTER_MODEL, exact=True))
 
     async def edit_label(self, project_id: str, workflow_id: str) -> str:
         """Open the clip's editor by its workflow id and read the edit box's model."""
         await self._ui.goto(f"{PROJECT_URL.format(id=project_id)}/edit/{workflow_id}")
-        await self._ui.wait_for(EDITOR_ANY, timeout_s=30.0)
+        await self._ui.wait_for(EDITOR_ANY, timeout_s=PAGE_READY_S)
         if not self._ui.current_url().split("?", 1)[0].endswith(f"/edit/{workflow_id}"):
             raise BrowserError("Flow opened a different clip; nothing was spent",
                                hint="re-run; if it persists, the Flow UI changed")
@@ -1291,7 +1292,7 @@ class FlowPage:
 
     async def _open_character_page(self, project_id: str, character_id: str) -> None:
         await self._ui.goto(f"{PROJECT_URL.format(id=project_id)}/character/{character_id}")
-        await self._ui.wait_for(EDITOR_ANY, timeout_s=30.0)
+        await self._ui.wait_for(EDITOR_ANY, timeout_s=PAGE_READY_S)
         if not self._ui.current_url().split("?", 1)[0].endswith(f"/character/{character_id}"):
             raise BrowserError("Flow opened another page than the character; nothing was spent",
                                hint="re-run; if it persists, the Flow UI changed")
@@ -1443,7 +1444,7 @@ class FlowPage:
         (None: Omni Extend, which names no model in its menu; see ``_extend_menu_label``)."""
         await self._ui.goto(f"{PROJECT_URL.format(id=project_id)}/edit/{workflow_id}")
         try:
-            await self._ui.wait_for(EDITOR_ANY, timeout_s=30.0)
+            await self._ui.wait_for(EDITOR_ANY, timeout_s=PAGE_READY_S)
         except WindowClosedError:
             raise
         except BrowserError as exc:  # live: an extension's own editor page is empty
@@ -1463,7 +1464,7 @@ class FlowPage:
         continues the selected clip). Every check runs before anything is sent."""
         await self._ui.goto(f"{PROJECT_URL.format(id=project_id)}/scene/{scene_id}")
         try:
-            await self._ui.wait_for(EDITOR_ANY, timeout_s=30.0)
+            await self._ui.wait_for(EDITOR_ANY, timeout_s=PAGE_READY_S)
         except WindowClosedError:
             raise
         except BrowserError as exc:
@@ -1634,7 +1635,7 @@ class FlowPage:
         ``scene/<scene>``. Its timeline must show the ``clips`` clips aistudio read."""
         await self._ui.goto(f"{PROJECT_URL.format(id=project_id)}/{where}")
         try:
-            await self._ui.wait_for(CANVAS, timeout_s=30.0)
+            await self._ui.wait_for(CANVAS, timeout_s=PAGE_READY_S)
         except WindowClosedError:
             raise
         except BrowserError as exc:
@@ -1805,7 +1806,7 @@ class FlowPage:
 
     async def _close_tune(self) -> None:
         await self._ui.goto(self._ui.current_url())  # Escape does not close it; a reload does
-        await self._ui.wait_for(PROMPT_EDITOR, timeout_s=30.0)
+        await self._ui.wait_for(PROMPT_EDITOR, timeout_s=PAGE_READY_S)
 
 
 def _upscaled_bytes(payload: Any) -> bytes | None:
