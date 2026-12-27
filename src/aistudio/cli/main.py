@@ -16,6 +16,7 @@ from aistudio.cli import (
     gemini_cmd,
     generate_cmd,
     models_cmd,
+    notebooklm_studio_cmd,
     profile_cmd,
     prompt_cmd,
     session_cmd,
@@ -65,6 +66,7 @@ cli.add_command(spend_cmd.spend)
 cli.add_command(colab_cmd.colab)
 cli.add_command(usage_cmd.usage)
 cli.add_command(gemini_cmd.gemini)
+cli.add_command(notebooklm_studio_cmd.notebooklm)  # importing it adds make/product/research
 
 
 def main() -> None:
