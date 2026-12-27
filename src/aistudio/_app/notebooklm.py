@@ -347,10 +347,11 @@ async def delete_sources(c: NotebookClient, nb: str, ids: list[str]) -> dict[str
 
 
 def junk_sources(sources: list[dict[str, Any]]) -> list[dict[str, Any]]:
-    """Sources that failed to load, and later copies of the same link or Drive file."""
+    """Sources that failed to load, and later copies of the same link or Drive file (the oldest
+    stays: it is the one that may carry a title or a label)."""
     seen: set[str] = set()
     junk = []
-    for s in sources:
+    for s in sorted(sources, key=lambda s: s["created_at"] or ""):
         key = s["url"] or s["drive_id"]
         if s["status"] == "error":
             junk.append({**s, "reason": "failed to load"})
@@ -392,7 +393,11 @@ async def search_sources(c: NotebookClient, ref: str, query: str, *, sources: tu
 
 async def refresh_source(c: NotebookClient, ref: str, source: str) -> dict[str, Any]:
     nb, item = await find_source(c, ref, source)
-    await c.call(Rpc.REFRESH_SOURCE, [None, [item["id"]], [2]], notebook=nb)
+    try:
+        await c.call(Rpc.REFRESH_SOURCE, [None, [item["id"]], [2]], notebook=nb)
+    except ValidationError as exc:
+        exc.hint = "NotebookLM reads only Google Drive sources again; add a changed page anew"
+        raise
     return {**item, "refreshed": True}
 
 

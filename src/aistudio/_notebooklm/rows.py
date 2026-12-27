@@ -340,7 +340,7 @@ def parse_notes(payload: Any) -> list[dict[str, Any]]:
             continue
         content = body if isinstance(body, str) else text_at(body, 1) or ""
         notes.append({"id": note_id, "title": text_at(body, 4) or "", "content": content,
-                      "is_mind_map": _is_mind_map(content), "created_at": time_at(body, 2, 2)})
+                      "is_mind_map": _is_mind_map(content), "updated_at": time_at(body, 2, 2)})
     return notes
 
 

@@ -613,7 +613,7 @@ def note_list(state: CliState, notebook: str, json_output: bool) -> None:
         return listed("notes", await app.list_notes(c, nb), notebook=nb)
 
     emit(run(state, work), json_output=json_output,
-         render=table("notes", "id", "title", "created_at"))
+         render=table("notes", "id", "title", "updated_at"))
 
 
 @note.command("get")

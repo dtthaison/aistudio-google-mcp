@@ -311,7 +311,7 @@ async def list_products(c: NotebookClient, nb: str, kind: str | None = None
         notes = rows.parse_notes(await c.call(Rpc.LIST_NOTES, [nb], notebook=nb, retry=True))
         items += [{"id": n["id"], "title": n["title"], "kind": "mind-map", "status": "completed",
                    "format": None, "prompt": None, "seconds": None, "source_ids": [],
-                   "created_at": n["created_at"], "stored_as": "note"}
+                   "created_at": n["updated_at"], "stored_as": "note"}
                   for n in notes if n["is_mind_map"]]
     return [i for i in items if kind is None or i["kind"] == kind]
 

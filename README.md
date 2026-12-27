@@ -100,6 +100,8 @@ tracks your working copy. `uv tool uninstall aistudio-py` removes it; your sessi
 | Balances | `usage [--no-flow] [--no-colab]` (every account's Flow credits and Colab compute units) | free (opens each logged-in profile's browser one after another for Flow; never opens a Colab sign-in) |
 | Accounts | `login`, `auth check/logout`, `profile create/list/switch/delete` | free |
 | Gemini app | `gemini chat/models/chats/get` (chat with gemini.google.com) | no credits; your Gemini app daily limits |
+| NotebookLM | `notebooklm list/get/create/ask/usage`, `notebooklm source/note/label/collection/share ...`, `notebooklm product list/download` | free (`ask` and fast research use a sliver of your NotebookLM quota) |
+| NotebookLM | `notebooklm make KIND` (audio, video, slides, quiz, report, …), `product retry/revise-slide`, `research start --deep` | NotebookLM quota, only with `--max-quota PERCENT` |
 | Google Colab | `colab ...` (Google's Colab CLI, one account per profile) | free; `new` and `run` start a VM that uses compute units, only with `--allow-spend` |
 
 ```sh
@@ -340,6 +342,41 @@ aistudio gemini get c_cc31a325c61f6967         # one conversation's turns, oldes
   accepting Google's terms for you) and prints a warning so you can open `gemini.google.com` and
   decide yourself.
 
+### NotebookLM
+
+`aistudio notebooklm` works with your [NotebookLM](https://notebook.google.com) notebooks over plain
+HTTP, with the sign-in you already have: no browser window, no API key and no other tool. A
+notebook, source or product is named by its id, its link (notebooks), its exact title or the
+start of its id.
+
+```sh
+aistudio notebooklm create "Bees"
+aistudio notebooklm source add Bees https://en.wikipedia.org/wiki/Bee notes.pdf
+aistudio notebooklm ask Bees "How do bees find flowers?"        # the answer cites the sources
+aistudio notebooklm source search Bees "waggle dance"            # matching passages, no model
+aistudio notebooklm make audio Bees "for beginners"              # only says what it would cost
+aistudio notebooklm make audio Bees "for beginners" --max-quota 9 -o bees.m4a
+aistudio notebooklm make slide-deck Bees --max-quota 7 -o bees.pptx --save-as pptx
+aistudio notebooklm product download Bees --all -o bees/         # every finished product
+aistudio notebooklm research start Bees "bee diseases" --import  # find sources and add them
+aistudio notebooklm usage                                        # quota used, and what each action costs
+```
+
+- **Sources**: web pages, YouTube, files (PDF, DOCX, TXT, MD, CSV, EPUB, PPTX, audio, images), text,
+  Google Drive files (`--drive`) and Play Books (`source books`, `source add-book`). `source clean`
+  deletes failed and duplicate sources.
+- **Products** (`make KIND`): audio, video, slide-deck, infographic, report, data-table, quiz,
+  flashcards, mind-map. `product download` saves m4a, mp4, pdf/pptx, png, md, csv and json files;
+  `product export` saves a report or table to Google Docs or Sheets.
+- **Quota**: NotebookLM has no credits. It counts a percentage of a 5-hour and a weekly window and
+  publishes an estimate for each action (`usage`). A command that makes something needs
+  `--max-quota PERCENT`; without it nothing starts and you see the estimate. The estimate is
+  NotebookLM's own, and the real use can differ.
+- Deleting, sharing and anything else hard to undo asks first (`-y` answers yes).
+- An account that has never opened NotebookLM must open it once in its own browser: aistudio does
+  not accept its terms for you.
+- The audio format "Immersive" is not offered yet: NotebookLM does not say what it costs.
+
 ### A whole scene from one file
 
 `flow storyboard` runs the recipe for a Flow scene (a character and a setting that stay the
@@ -407,6 +444,9 @@ takes no extra ingredients (not measured). New characters have no voice: set one
   show when `transcribe` or `generate image --image` uploads a file. aistudio never answers
   either for you: without the flag the command stops before anything is generated. Pass it only
   when it's true, or answer AI Studio's notice once yourself with `--visible`.
+- **NotebookLM quota.** A percentage of a 5-hour and a weekly window. `notebooklm make`, `product
+  retry`, `product revise-slide` and `research start --deep` start only with `--max-quota PERCENT`,
+  and are refused when NotebookLM's estimate is higher or missing. Not part of the spend log.
 - A run that times out may still finish, and be charged, on Google's side. Check AI Studio or
   Flow before you run it again.
 - **The spend log.** Every run that spent, or may have spent, is added to a local file

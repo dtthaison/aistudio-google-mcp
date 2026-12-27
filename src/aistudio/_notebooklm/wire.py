@@ -119,7 +119,7 @@ def _reject_constant(name: str) -> Any:
 
 def frames(text: str) -> Iterator[list[Any]]:
     """Every entry of every ``[[...]]`` line of a reply, in order."""
-    for line in text.splitlines():
+    for line in text.split("\n"):  # splitlines() would also cut at U+2028 inside a string
         if not line.startswith("[["):
             continue
         try:

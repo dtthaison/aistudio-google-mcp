@@ -1836,3 +1836,41 @@ made-up bodies of the same shape (`prompt_wire` in `tests/conftest.py`).
   Flow itself every 20 s (`Zzl0ze` for a new clip when Start did not name it, then `as29s` for
   each clip still without a link) and
   accepts any model key ending in `_edit`.
+
+## NotebookLM / Gemini Notebook (live 2026-12-28)
+
+`aistudio notebooklm` calls notebook.google.com directly with a profile's saved cookies; no browser.
+Request formats that change or make something were first taken from notebooklm-py 0.8.7 (MIT, Teng
+Lin), used as a reference only, then checked live as listed below.
+
+**Framing.** `GET /` holds the page token `SNlM0e` (sent as `at`), `FdrFJe` (`f.sid`) and `cfb2h`
+(`bl`). Calls are `POST /_/LabsTailwindUi/data/batchexecute?rpcids=ID` with
+`f.req=[[["ID","<params JSON>",null,"generic"]]]`. A refusal is a `wrb.fr` frame without a payload and
+a status in slot 5 (`[5]` not found, `[3]` bad request, `[8]` limit). A question goes to
+`…LabsTailwindOrchestrationService/GenerateFreeFormStreamed`; the reply streams growing versions of
+the answer. Only a chunk whose block says kind 1 is the answer (2 is the model's progress), and slot
+4 `true` marks the last one. Strings can hold U+2028, so split replies at `\n` only.
+
+**Checked live** (free, on a test notebook): list, get, create, rename, emoji, copy, delete; add
+text, Markdown, PDF, a web page and a YouTube video; rename, append, text, HTML, guide, search,
+freshness, copy, delete, clean; notes; labels; collections; chat settings; viewer level; sharing
+state; summary, suggestions; settings, quota, format choices.
+
+- A copied notebook reports 0 sources for a few seconds; they are there soon after.
+- `REFRESH_SOURCE` on a web page is refused with status 3. Only Drive sources can be read again.
+- The source list is newest first.
+- CREATE_NOTE ignores the text it is given, so a note is created empty and then updated.
+- A note's time is its last change.
+- Mind maps made some time ago are notes whose text is JSON (`name`, `children`); newer ones are
+  products of kind 4, variant 4.
+
+**Quota.** `EylDcb` (`[null]`) gives the used percent of a 5-hour (1) and a weekly (2) window and an
+estimate per action code: 1 audio 8.7, 2 video 9.4, 3 cinematic video 63.8, 4 short video 7.5, 5
+infographic 0.9, 6 slides 6.9, 7 report 1.7, 8 table 1.3, 9 flashcards 0.6, 10 quiz 0.7, 11 mind map
+0.13, 13 slide edit 0.5, 15 deep research 2.3, 17 fast research 0.09, 18 question 0.025. Codes 25 to
+36 (0.02 to 15.1) have no known name.
+
+**Immersive audio.** This account is offered audio format 6, "Immersive", with 5, 10, 20, 30 or 40
+minutes. The page's script puts the minutes in field 9 of the audio settings (field 7 is the
+format). Which of the unnamed actions prices it is unknown, so aistudio does not offer it: it could
+not keep the `--max-quota` promise.
