@@ -1,6 +1,6 @@
 ---
 name: aistudio
-description: Use when the user asks about their own Google AI Studio (aistudio.google.com) account — which models they can use and what they cost, their saved prompts or chats, their Build apps (aistudio.google.com/apps) and the prompts behind them, the Build gallery, token counts, TTS voices, generating speech, images or music with AI Studio, editing an image, transcribing audio to text; video or images with Google Flow (characters, scenes, frames, extending or editing a clip, upscaling, downloading media), removing, recoloring, editing or cutting out a named object in a Flow image, splitting an image into layers, making a sticker, an editable SVG scene or 3D text and shapes (Form Fill), a parallax poster; songs with Google Flow Music (flowmusic.app); Google Flow Tools (list, read, build, change or use one); Flow credits or Colab compute units left on their accounts; Google Colab notebooks or VMs (create, run, read); chatting with the Gemini app (gemini.google.com); or mentions the aistudio CLI.
+description: Use when the user asks about their own Google AI Studio (aistudio.google.com) account — which models they can use and what they cost, their saved prompts, their Build apps and the prompts behind them, the Build gallery, token counts, TTS voices, making speech, images or music, editing an image, transcribing audio; video or images with Google Flow (characters, scenes, frames, extending, editing, upscaling, downloading), removing, recoloring or cutting out an object in a Flow image, splitting an image into layers, making a sticker, an editable SVG scene or 3D text and shapes (Form Fill), a parallax poster; songs with Google Flow Music (flowmusic.app); Google Flow Tools (list, read, build, change or use one); Flow credits or Colab compute units left on their accounts; Google Colab notebooks or VMs (create, run, read); chatting with the Gemini app (gemini.google.com); NotebookLM / Gemini Notebook (sources, questions, audio or video overviews, slides, quizzes, reports, research); or mentions the aistudio CLI.
 ---
 
 # aistudio CLI
@@ -40,6 +40,10 @@ apps.
 | Gemini app models this account can pick (read-only; minimized Chrome, free) | `aistudio gemini models --json` |
 | Gemini app conversations, newest first (read-only; minimized Chrome, free) | `aistudio gemini chats [--search TEXT] --json` |
 | One Gemini app conversation's turns, oldest first (read-only; minimized Chrome, free) | `aistudio gemini get <c_hex\|hex\|url> --json` |
+| NotebookLM notebooks, one notebook with its sources (free, plain HTTP, no browser) | `aistudio notebooklm list [--search T] --json`, `aistudio notebooklm get <notebook> --json` |
+| NotebookLM quota used and the estimated percent of each action (free) | `aistudio notebooklm usage --json` |
+| Text, summary or matching passages of NotebookLM sources (free) | `aistudio notebooklm source text\|guide <notebook> <source> --json`, `aistudio notebooklm source search <notebook> "<query>" --json` |
+| NotebookLM chat history, notes, products, research (free) | `aistudio notebooklm history\|note list\|product list\|research list <notebook> --json` |
 
 JSON notes:
 - A model's `pricing` is a list of `{direction, label, price_usd, up_to_tokens}`; `pricing_summary`
@@ -74,6 +78,10 @@ quotes and write each `'` as `'\''`.
 | Flow credits left (free; minimized Chrome) | `aistudio flow credits --json` (`--music` for Flow Music's own credits) |
 | Every account's Flow credits and Colab compute units in one table (free; opens each logged-in profile's browser one after another for Flow; never opens a Colab sign-in) | `aistudio usage [--no-flow] [--no-colab] [--json]`: `accounts[]` (`name`, `profile`, `current`, `flow_credits`, `flow_error`, `colab_units`, `colab_rate_per_hour`, `colab_active`, `colab_error`) and `totals` (`flow_credits`, `colab_units`, `colab_rate_per_hour`, `colab_active`) |
 | Chat with the Gemini app (gemini.google.com; uses the account's Gemini app daily limits, no credits, minimized Chrome; adds or continues a conversation in the user's Gemini history) | `aistudio gemini chat --prompt-file <file> [--model auto\|helium\|neon\|carbon] [--chat <c_hex\|hex\|url>] [--timeout 300] --json` -> `{"chat_id", "url", "model", "prompt", "text", "warnings"}` |
+| Ask a NotebookLM notebook; the answer cites its sources (about 0.03% of the quota; joins the notebook's own chat) | `aistudio notebooklm ask <notebook> --file <file> [-s <source>] [--fresh] [--save-note T] --json` -> `{"answer", "references": [{"number", "source_id", "text"}], "next_steps", "warnings"}` |
+| Make a NotebookLM product (**uses quota; quotes only unless `--max-quota PERCENT`**) | `aistudio notebooklm make audio\|video\|slide-deck\|infographic\|report\|data-table\|quiz\|flashcards\|mind-map <notebook> ["<focus>"] [--language vi] [--max-quota N -o <file or folder>] --json` |
+| Save finished NotebookLM products (free) | `aistudio notebooklm product download <notebook> <product>\|--all [-o PATH] [--format F] --json` |
+| Create a NotebookLM notebook, add sources, find new ones | `aistudio notebooklm create "<title>"`, `source add <notebook> <url or file>... \| --text T --title T \| --drive LINK`, `research start <notebook> "<question>" [--import]` |
 | Song with Google Flow Music (flowmusic.app; **5 Flow Music credits, no quote from Flow Music**; writes .m4a, or .wav with `--wav`) | `aistudio flow music --prompt-file <file> [--lyrics-file <file>] [--length SECONDS] [--bpm N] [--seed N] [--title T] [-m 'Lyria 3.5'\|'Lyria 3 Pro'] --max-credits 5 -o song.m4a --json`; without `--max-credits` it only reports the price. No lyrics means an instrumental |
 | Flow Music library (free; minimized Chrome): your songs with id, title, created, seconds, status (`done`, `in_progress`, `failed`) and `has_lyrics` | `aistudio flow music list [--search T] --json` |
 | One Flow Music song's prompt and lyrics (free) | `aistudio flow music get <song-id> --json` |
@@ -372,6 +380,21 @@ quotes and write each `'` as `'\''`.
   train generative AI"), aistudio warns in `warnings` and **never presses "Get started"** — never
   accept Google's terms for the user; relay the warning so the user can open `gemini.google.com` in
   that profile and decide themselves.
+- **NotebookLM (`aistudio notebooklm`).** Plain HTTP with the profile's saved sign-in: no browser,
+  so it can run next to browser commands. `<notebook>`, `<source>` and `<product>` take an id, the
+  start of an id, or an exact title (a notebook also its link). `aistudio notebooklm --help` lists
+  every group: `source`, `note`, `label`, `collection`, `share`, `make`, `product`, `research`,
+  plus `summary`, `suggest`, `configure`, `language`.
+  - There are no credits: NotebookLM counts percent of a 5-hour and a weekly window. Run a `make`
+    command without `--max-quota` first, tell the user the estimate, and pass `--max-quota` only
+    after their OK. Audio is about 9%, a video 9%, a cinematic video 64%, slides 7%, a report 2%,
+    the rest about 1% or less; deep research 2%.
+  - `make` waits until the product is ready (audio and video can take 10 to 30 minutes). After a
+    timeout do not make it again: `product wait`, then `product download`.
+  - Ask first before `delete`, `clear-chat`, `share public --on`, `share add` (gives other people
+    access; `--notify` sends them an email) and `language CODE` (changes the whole account).
+  - An account that never opened NotebookLM answers "not found": ask the user to open
+    notebook.google.com once in that profile; never accept its terms for them.
 - `app diff --json`: `files[]` has `path`, `status` (`added`, `removed`, `changed`), `binary`,
   `added`/`removed` line counts and the unified `diff` text; `summary` totals them. A turn is one
   builder prompt (turn 1 is the first, and shows every file as added); `prompt` is only the start of
@@ -494,6 +517,8 @@ Get the user's explicit OK before:
 - `aistudio auth logout` and `aistudio profile delete`, which delete credentials;
 - any `aistudio dev …` command, which opens a browser and records traffic.
 - `--force` on `aistudio app export`, which overwrites files in the target folder.
+- `aistudio notebooklm … --max-quota`, which uses NotebookLM quota (say the estimated percent), and
+  the NotebookLM commands that delete or share.
 
 - `aistudio colab --allow-spend new|run ...`, which starts a Colab VM that uses compute units
   (say which GPU or TPU, if any).

@@ -145,7 +145,7 @@ def _percent(row: Any, *path: int) -> float | None:
 def parse_quota(payload: Any) -> dict[str, Any]:
     """How much of each window is used and what one run of each action costs, in percent."""
     windows: dict[str, Any] = {}
-    for row in list_at(payload, 1):
+    for row in sorted(list_at(payload, 1), key=lambda r: int_at(r, 4) or 0):
         code = int_at(row, 4)
         name = WINDOWS.get(code or 0, f"window_{code}")
         windows[name] = {"used_percent": _percent(row, 6), "remaining_percent": _percent(row, 7),
