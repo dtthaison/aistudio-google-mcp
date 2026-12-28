@@ -376,6 +376,8 @@ aistudio notebooklm usage                                        # quota used, a
   `--max-quota PERCENT`; without it nothing starts and you see the estimate. The estimate is
   NotebookLM's own, and the real use can differ.
 - Deleting, sharing and anything else hard to undo asks first (`-y` answers yes).
+- A site, quiz or source saved as `.html` can hold scripts written from the sources: open one only if
+  you trust them. In a `.csv`, a cell that would run as a formula gets a `'` in front.
 - An account that has never opened NotebookLM must open it once in its own browser: aistudio does
   not accept its terms for you.
 

@@ -71,6 +71,51 @@ async def test_a_stale_token_is_read_again_once(logged_in_profile):
     assert seen == ["GET", "POST", "POST", "GET", "POST"]
 
 
+async def test_an_unclear_reply_to_a_change_says_to_look_first(logged_in_profile):
+    answers = [httpx.Response(502), httpx.Response(200, text="nothing")]
+
+    def handler(request):
+        return httpx.Response(200, text=PAGE) if request.method == "GET" else answers.pop(0)
+
+    c = connect(logged_in_profile, handler)
+    for error in (ServerError, SchemaDriftError):
+        with pytest.raises(error) as caught:
+            await c.call(Rpc.CREATE_ARTIFACT, [])
+        assert "may have been made" in caught.value.hint
+    assert answers == []
+
+
+async def test_a_lost_answer_points_to_the_history(logged_in_profile):
+    def handler(request):
+        return httpx.Response(200, text=PAGE) if request.method == "GET" else httpx.Response(502)
+
+    with pytest.raises(ServerError) as caught:
+        await connect(logged_in_profile, handler).chat([])
+    assert "notebooklm history" in caught.value.hint
+
+
+async def test_a_page_is_saved_only_when_one_was_asked_for(logged_in_profile, tmp_path):
+    def handler(request):
+        return httpx.Response(200, text="<h1>x", headers={"content-type": "text/html"})
+
+    c = connect(logged_in_profile, handler)
+    with pytest.raises(ServerError, match="web page"):
+        await c.download("https://drive.google.com/x", tmp_path / "out" / "a.pdf")
+    await c.download("https://drive.google.com/x", tmp_path / "out" / "a.html", page=True)
+    assert [p.name for p in (tmp_path / "out").iterdir()] == ["a.html"]
+
+
+async def test_the_clients_own_connection_keeps_cookies_and_redirects_in_check(logged_in_profile):
+    session = Session.load(logged_in_profile())
+    session.cookies.append({"name": "OLD", "value": "x", "domain": ".google.com", "expires": 5})
+    async with NotebookClient(session) as c:
+        assert c._http.follow_redirects is False
+        assert c._http.event_hooks["request"] == [module._check_redirect]
+        jar = list(c._http.cookies.jar)
+        assert jar and "OLD" not in {k.name for k in jar}
+        assert {k.domain for k in jar} <= {k["domain"] for k in session.cookies}
+
+
 async def test_only_reads_are_sent_again(logged_in_profile):
     posts = []
 

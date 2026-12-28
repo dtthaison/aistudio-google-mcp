@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import os
 import tempfile
+import time
 from collections.abc import AsyncIterator, Awaitable, Callable
 from pathlib import Path
 from typing import Any
@@ -42,7 +43,11 @@ def _host_ok(host: str, suffixes: tuple[str, ...]) -> bool:
 def _jar(session: Session) -> httpx.Cookies:
     """The saved cookies with their own domains, so a redirect never leaks them elsewhere."""
     jar = httpx.Cookies()
+    now = time.time()
     for c in session.cookies:
+        expires = c.get("expires", -1)
+        if expires not in (-1, None) and expires < now:
+            continue
         jar.set(c["name"], c["value"], domain=c["domain"], path=c.get("path") or "/")
     return jar
 
@@ -149,23 +154,33 @@ class NotebookClient:
                     f"{self._query(rpcids=rpc.value, **{'source-path': path})}",
                     lambda token: wire.batch_body(rpc, params, token), timeout)
                 return wire.unwrap(rpc, text)
+            except SchemaDriftError as exc:
+                if not retry:
+                    exc.hint = wire.MAYBE_DONE
+                raise
             except (NetworkError, ServerError, RateLimitError) as exc:
                 if not retry or attempt >= _ATTEMPTS:
-                    if not retry and isinstance(exc, NetworkError):
-                        exc.hint = ("the change may have been made: look at the notebook before "
-                                    "running this again")
+                    if not retry and not isinstance(exc, RateLimitError):
+                        exc.hint = wire.MAYBE_DONE
                     raise
                 await self._sleep(attempt)
 
     async def chat(self, params: list[Any]) -> str:
         """The whole streamed reply to one question."""
         self._reqid += 100000
-        return await self._post(
-            "chat", lambda: f"{wire.CHAT_URL}?{self._query(_reqid=str(self._reqid))}",
-            lambda token: wire.chat_body(params, token), 300.0)
+        try:
+            return await self._post(
+                "chat", lambda: f"{wire.CHAT_URL}?{self._query(_reqid=str(self._reqid))}",
+                lambda token: wire.chat_body(params, token), 300.0)
+        except (NetworkError, ServerError) as exc:
+            exc.hint = ("the question may have been answered: look at \"aistudio notebooklm "
+                        "history NOTEBOOK\" before asking again")
+            raise
 
-    async def download(self, url: str, dest: Path, *, limit: int | None = None) -> str:
-        """Save a media link to ``dest`` (never half a file) and return its content type."""
+    async def download(self, url: str, dest: Path, *, limit: int | None = None,
+                       page: bool = False) -> str:
+        """Save a media link to ``dest`` (never half a file) and return its content type.
+        ``page`` says the file itself is a web page."""
         if urlparse(url).scheme != "https":
             raise ValidationError("refusing to download over an unencrypted link")
         dest.parent.mkdir(parents=True, exist_ok=True)
@@ -180,7 +195,7 @@ class NotebookClient:
                                         hint=_LOGIN_HINT)
                     if response.status_code != 200:
                         raise wire.http_error("download", response.status_code)
-                    if kind == "text/html":
+                    if kind == "text/html" and not page:
                         raise ServerError("the file link answered with a web page, not the file",
                                           hint="re-run; the item may still be getting ready")
                     size = 0

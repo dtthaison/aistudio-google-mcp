@@ -349,8 +349,9 @@ def research() -> None:
 def _import_options(command: F) -> F:
     command = click.option("--limit", type=click.IntRange(1), help="Add at most this many."
                            )(command)
-    return click.option("--report/--no-report", default=True, show_default=True,
-                        help="Also add the report of a deep run.")(command)
+    return click.option("--report/--no-report", default=None,
+                        help="Also add the report of a deep run (default: yes, but not with "
+                             "--url).")(command)
 
 
 def _render_research(data: Data) -> None:
@@ -378,11 +379,13 @@ def _render_research(data: Data) -> None:
 @_wait(1800)
 @common
 def research_start(state: CliState, notebook: str, query: str, deep: bool, drive: bool,
-                   import_all: bool, max_quota: float | None, limit: int | None, report: bool,
-                   wait: bool, timeout: int, json_output: bool) -> None:
+                   import_all: bool, max_quota: float | None, limit: int | None,
+                   report: bool | None, wait: bool, timeout: int, json_output: bool) -> None:
     """Look for sources about QUERY."""
     if import_all and not wait:
         raise ValidationError("--import needs --wait")
+    if not import_all and (limit is not None or report is not None):
+        raise ValidationError("--limit and --report go with --import")
 
     async def work(c: NotebookClient) -> Data:
         begun = await studio.start_research(c, notebook, query, deep=deep, drive=drive,
@@ -457,7 +460,7 @@ def research_wait(state: CliState, notebook: str, task: str | None, timeout: int
 @_import_options
 @common
 def research_import(state: CliState, notebook: str, task: str | None, urls: tuple[str, ...],
-                    limit: int | None, report: bool, json_output: bool) -> None:
+                    limit: int | None, report: bool | None, json_output: bool) -> None:
     """Add what a finished research run found to the notebook."""
     emit(run(state, lambda c: studio.import_research(c, notebook, task, urls=urls, limit=limit,
                                                      report=report)),

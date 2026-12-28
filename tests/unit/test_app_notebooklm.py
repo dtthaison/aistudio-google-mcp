@@ -9,6 +9,7 @@ from aistudio._app import notebooklm_studio as studio
 from aistudio._notebooklm.wire import Rpc
 from aistudio.exceptions import (
     GenerationFailedError,
+    NetworkError,
     NotFoundError,
     OverBudgetError,
     QuotaExceededError,
@@ -71,7 +72,7 @@ class FakeClient:
     async def upload(self, path, **kwargs):
         self.files.append((path.name, kwargs))
 
-    async def download(self, url, dest, *, limit=None):
+    async def download(self, url, dest, *, limit=None, page=False):
         self.files.append((url, dest))
         dest.write_bytes(b"data")
         return "x"
@@ -442,6 +443,8 @@ def test_create_params_of_every_kind():
     studio.Product("video", options={"style_prompt": "ink"}),
     studio.Product("report", options={"format": "custom"}),
     studio.Product("audio", options={"minutes": "5"}),
+    studio.Product("mind-map", language="vi"),
+    studio.Product("video", language="vi", options={"format": "cinematic"}),
     studio.Product("audio", options={"format": "immersive", "length": "long"}),
 ])
 async def test_options_that_do_not_fit_are_refused_before_anything_is_sent(product):
@@ -480,6 +483,73 @@ async def test_generate_waits_and_saves(tmp_path):
     assert data["status"] == "completed" and started[0]["id"] == ART
     assert (tmp_path / "T.md").read_text() == "# Report" and data["file"].endswith("T.md")
     assert changes(c) == ["CREATE_ARTIFACT"]
+
+
+async def test_the_budget_is_never_beaten_by_rounding_or_nan():
+    quota = [None, [], None, [[1, True, 6, 3, None, 8.684], [7, 0, 6, 2, None, 1.7]]]
+    c = FakeClient(LIST_QUOTA=quota)
+    assert (await studio.quote(c, "audio")).percent == 8.69
+    for budget in (8.68, float("nan")):
+        with pytest.raises(OverBudgetError):
+            await studio.generate(c, NB, studio.Product("audio"), max_quota=budget)
+    with pytest.raises(QuotaExceededError):
+        await studio.quote(c, "report")
+    assert changes(c) == []
+
+
+async def test_retry_refuses_a_product_whose_price_it_cannot_tell():
+    c = FakeClient(LIST_ARTIFACTS=[[artifact(4, code=3)]])
+    with pytest.raises(OverBudgetError, match="no estimate"):
+        await studio.retry_product(c, NB, ART, max_quota=100)
+    assert changes(c) == []
+
+
+async def test_a_half_made_source_or_note_is_named(tmp_path):
+    path = tmp_path / "a.pdf"
+    path.write_bytes(b"x")
+    lost = NetworkError("gone")
+    c = FakeClient(ADD_SOURCE_FILE=[[[[NEW], "a.pdf"]]], UPDATE_SOURCE=lost,
+                   CREATE_NOTE=[[NEW]], UPDATE_NOTE=lost)
+    with pytest.raises(NetworkError) as caught:
+        await app.add_file(c, NB, path, "Title")
+    assert NEW in caught.value.hint
+    with pytest.raises(NetworkError) as caught:
+        await app.create_note(c, NB, "T", "text")
+    assert NEW in caught.value.hint
+
+
+async def test_waiting_ends_when_the_thing_is_gone():
+    c = FakeClient(POLL_RESEARCH=[[]])
+    with pytest.raises(NotFoundError):
+        await app.wait_sources(c, NB, [NEW], timeout_s=1e6, sleep=no_sleep, clock=Clock())
+    with pytest.raises(NotFoundError):
+        await studio.wait_research(c, NB, [NEW], timeout_s=1e6, sleep=no_sleep, clock=Clock())
+
+
+def test_junk_with_equal_or_missing_times_keeps_the_older():
+    def item(sid, created):
+        return {"id": sid, "status": "ready", "url": "https://a.test/", "drive_id": None,
+                "created_at": created}
+
+    same = "2026-01-01T00:00:00Z"
+    assert [j["id"] for j in app.junk_sources([item("new", same), item("old", same)])] == ["new"]
+    assert [j["id"] for j in app.junk_sources([item("new", None), item("old", same)])] == ["new"]
+
+
+def test_csv_cells_cannot_run_as_formulas():
+    cells = ["=1+1", "@x", "+A1|'x'!A0", "-HYPERLINK(1)", "-5%", "+84 90", "- item", "a=b"]
+    assert [studio._plain(c) for c in cells] == [
+        "'=1+1", "'@x", "'+A1|'x'!A0", "'-HYPERLINK(1)", "-5%", "+84 90", "- item", "a=b"]
+
+
+def test_a_link_in_the_way_is_not_followed(tmp_path):
+    link = tmp_path / "a.md"
+    link.symlink_to(tmp_path / "elsewhere")
+    with pytest.raises(ValidationError, match="already exists"):
+        studio.check_target(link, overwrite=False)
+    studio.write_text(link, "x")
+    assert not link.is_symlink() and not (tmp_path / "elsewhere").exists()
+    assert [p.name for p in tmp_path.iterdir()] == ["a.md"]
 
 
 async def test_a_failed_and_a_slow_product():
@@ -617,6 +687,9 @@ async def test_import_skips_what_is_there_and_adds_the_report():
     with pytest.raises(ValidationError, match="not in this research"):
         await studio.import_research(c, NB, None, urls=("https://c.test/",), limit=None,
                                      report=False)
+    c.sent.clear()
+    await studio.import_research(c, NB, None, urls=("https://b.test/",), limit=None, report=None)
+    assert [e[2] for e in c.params("IMPORT_RESEARCH")[0][4]] == [["https://b.test/", "New"]]
     nothing = await studio.import_research(c, NB, None, urls=("https://a.test/",), limit=None,
                                            report=False)
     assert nothing["count"] == 0 and len(c.params("IMPORT_RESEARCH")) == 1

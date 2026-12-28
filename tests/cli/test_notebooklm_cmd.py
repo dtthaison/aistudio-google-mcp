@@ -67,11 +67,46 @@ def test_every_delete_asks_first(invoke, monkeypatch):
     assert deleted == []
     assert invoke("delete", NB, "-y", "--json").exit_code == 0
     assert len(deleted) == 1
-    risky = [p for p in ALL if p[-1] in ("delete", "clean", "clear-chat", "cancel", "public",
-                                         "remove") or p == ("share", "add")]
-    assert len(risky) == 12
-    for path in risky:
-        assert any("--yes" in p.opts for p in ALL[path].params), path
+
+
+RISKY = {
+    ("delete",): (), ("clear-chat",): (), ("source", "delete"): ("Page",), ("source", "clean"): (),
+    ("note", "delete"): ("Page",), ("label", "delete"): ("Page",),
+    ("label", "generate"): ("--all",), ("collection", "delete"): None,
+    ("share", "public"): ("--on",), ("share", "add"): ("a@example.com",),
+    ("share", "remove"): ("a@example.com",), ("product", "delete"): ("Page",),
+    ("research", "cancel"): ("Page",),
+}
+
+
+def test_the_list_of_risky_commands_is_complete():
+    assert {p for p, c in ALL.items() if any("--yes" in o.opts for o in c.params)} == set(RISKY)
+    assert {p for p in ALL if p[-1] in ("delete", "clean", "clear-chat", "cancel", "remove")} \
+        <= set(RISKY)
+
+
+@pytest.mark.parametrize("path", RISKY)
+def test_a_risky_command_changes_nothing_without_yes(invoke, monkeypatch, path):
+    item = {"id": NB, "title": "Page", "name": "Page", "query": "Page", "sources_count": 1,
+            "status": "error", "url": None, "drive_id": None, "created_at": None, "kind": "report"}
+    for module, name, result in (
+            (app, "get_notebook", item), (app, "notebook_id", NB), (app, "list_sources", [item]),
+            (app, "find_note", (NB, item)), (app, "list_labels", [item]),
+            (app, "list_collections", [item]), (studio, "find_product", (NB, item)),
+            (studio, "find_research", (NB, item))):
+        fake(monkeypatch, module, name, result)
+    changed = [fake(monkeypatch, module, name, {}) for module, name in (
+        (app, "delete_notebook"), (app, "delete_chat"), (app, "delete_sources"),
+        (app, "delete_note"), (app, "delete_label"), (app, "delete_collection"),
+        (app, "generate_labels"), (app, "set_public"), (app, "share_with"),
+        (studio, "delete_product"), (studio, "cancel_research"))]
+    args = RISKY[path]
+    argv = [*path, *(("Page",) if args is None else (NB, *args)), "--json"]
+    result = invoke(*argv)
+    assert "confirmation required" in result.stdout, result.output
+    assert not any(changed)
+    invoke(*argv, "-y")
+    assert sum(len(c) for c in changed) == 1
 
 
 def test_list_filters_and_prints_json(invoke, monkeypatch):
@@ -134,12 +169,25 @@ def test_ask_prints_the_answer_and_its_sources(invoke, monkeypatch):
 
 
 def test_deep_research_without_a_budget_only_quotes(invoke, monkeypatch):
-    fake(monkeypatch, studio, "start_research", {
+    started = fake(monkeypatch, studio, "start_research", {
         "notebook": NB, "quote_only": True, "kind": "deep-research",
         "quota": {"action": "deep-research", "estimated_percent": 2.26, "used_percent": {}}})
     waited = fake(monkeypatch, studio, "wait_research", {})
     result = invoke("research", "start", NB, "bees", "--deep", "--import")
     assert "about 2.26%" in result.stdout and waited == []
+    assert started[0][1] == {"deep": True, "drive": False, "max_quota": None}
+    result = invoke("research", "start", NB, "bees", "--limit", "2", "--json")
+    assert json.loads(result.stdout)["code"] == "VALIDATION_ERROR" and len(started) == 1
+
+
+def test_source_text_does_not_replace_a_file(invoke, monkeypatch, tmp_path):
+    fake(monkeypatch, app, "source_text", {"id": "s", "text": "new"})
+    out = tmp_path / "a.txt"
+    out.write_text("old")
+    result = invoke("source", "text", NB, "Page", "-o", str(out), "--json")
+    assert "already exists" in result.stdout and out.read_text() == "old"
+    assert invoke("source", "text", NB, "Page", "-o", str(out), "--overwrite").exit_code == 0
+    assert out.read_text() == "new"
 
 
 def test_download_needs_a_product_or_all(invoke):

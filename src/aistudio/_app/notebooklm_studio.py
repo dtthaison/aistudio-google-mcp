@@ -11,7 +11,10 @@ import asyncio
 import csv
 import io
 import json
+import math
+import os
 import re
+import tempfile
 import time
 from collections.abc import Callable
 from dataclasses import dataclass, field, replace
@@ -100,6 +103,8 @@ class Quote:
 
 def price_name(kind: str, fmt: str | None = None, length: str | None = None) -> str:
     """The name of the action NotebookLM prices: some formats and lengths have their own price."""
+    if "unknown" in (fmt, length):
+        return f"{kind}-unknown"  # has no price, so nothing is started
     if (kind, fmt) in (("video", "cinematic"), ("video", "short"), ("audio", "immersive")):
         return f"{kind}-{fmt}"
     if kind == "comic" and length in ("one-page", "long"):
@@ -111,11 +116,12 @@ async def quote(c: NotebookClient, action: str) -> Quote:
     quota = rows.parse_quota(await c.call(Rpc.LIST_QUOTA, [None], retry=True))
     used = {name: w["used_percent"] for name, w in quota["windows"].items()}
     row = next((a for a in quota["actions"] if a["action"] == action), None)
-    if row is not None and row["available"] is False:
+    if row is not None and not row["available"]:
         raise QuotaExceededError(f"NotebookLM has no quota left for {action} right now",
                                  hint='see when it resets: "aistudio notebooklm usage"')
     price = row["cost_percent"] if row else None
-    price = round(float(price), 2) if isinstance(price, (int, float)) else None
+    if price is not None:  # rounded up, so the percent shown is always enough as a budget
+        price = math.ceil(round(price * 100, 4)) / 100
     return Quote(action, price, used)
 
 
@@ -127,7 +133,7 @@ async def _allow(c: NotebookClient, action: str, max_quota: float | None) -> Quo
     if price.percent is None:
         raise OverBudgetError(f"NotebookLM gives no estimate for {action}, so --max-quota cannot "
                               "be checked; nothing was started")
-    if price.percent > max_quota:
+    if not price.percent <= max_quota:  # written so that "nan" is refused too
         raise OverBudgetError(f"NotebookLM estimates {price.percent:g}% of the quota window for "
                               f"{action}, over --max-quota {max_quota:g}")
     return price
@@ -156,6 +162,10 @@ class Product:
 
 def check_product(product: Product) -> None:
     o = product.options
+    if product.language and (product.kind == "mind-map" or o.get("format") == "cinematic"):
+        raise ValidationError(f"NotebookLM takes no language for a {o.get('format') or ''} "
+                              f"{product.kind}".replace("  ", " "),
+                              hint="it follows the account's: aistudio notebooklm language")
     if product.kind == "video":
         style, look = o.get("style"), o.get("style_prompt")
         if o.get("format") in ("cinematic", "short") and (style or look):
@@ -316,7 +326,8 @@ async def wait_product(c: NotebookClient, nb: str, product: str, *, timeout_s: f
             raise NotFoundError(f"product {product} is not in the notebook")
         if clock() >= deadline:
             raise WaitTimeoutError(
-                f"the product was still being made after {timeout_s:g} s",
+                f"the product was still {item['status'] if item else 'not listed'} after "
+                f"{timeout_s:g} s",
                 hint="it goes on without you; do not make it again: "
                      f"aistudio notebooklm product wait {nb} {product}")
         await sleep(delay)
@@ -484,6 +495,30 @@ async def _note_content(c: NotebookClient, nb: str, note: str) -> str:
     return str(next((n["content"] for n in notes if n["id"] == note), ""))
 
 
+def _plain(cell: str) -> str:
+    """A CSV cell that a spreadsheet shows as text: the words come from other people's pages,
+    and a cell such as ``=HYPERLINK(...)`` would run. Numbers and "- item" stay as they are."""
+    return f"'{cell}" if re.match(r"(?s)[=@\t\r]|[+-].*[(|!]", cell) else cell
+
+
+def write_text(target: Path, text: str) -> None:
+    """Write the whole file or nothing, and never through a link that is already there."""
+    target.parent.mkdir(parents=True, exist_ok=True)
+    fd, name = tempfile.mkstemp(dir=target.parent, prefix=f".{target.name[:40]}.", suffix=".part")
+    part = Path(name)
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8", newline="") as fh:
+            fh.write(text)
+        os.replace(part, target)
+    finally:
+        part.unlink(missing_ok=True)
+
+
+def check_target(target: Path, overwrite: bool) -> None:
+    if (target.exists() or target.is_symlink()) and not overwrite:
+        raise ValidationError(f"{target} already exists", hint="pass --overwrite or another -o")
+
+
 async def _text_product(c: NotebookClient, nb: str, item: dict[str, Any], row: Any, fmt: str
                         ) -> str:
     kind = item["kind"]
@@ -499,10 +534,10 @@ async def _text_product(c: NotebookClient, nb: str, item: dict[str, Any], row: A
             return json.dumps([dict(zip(head, r, strict=False)) for r in table[1:]], indent=2,
                               ensure_ascii=False) + "\n"
         out = io.StringIO()
-        csv.writer(out, lineterminator="\n").writerows(table)
+        csv.writer(out, lineterminator="\n").writerows([_plain(v) for v in r] for r in table)
         return out.getvalue()
     if item.get("stored_as") == "note":
-        page, data = "", json.loads(await _note_content(c, nb, item["id"]))
+        page, data = "", rows.app_json(await _note_content(c, nb, item["id"]))
     else:
         page, data = rows.app_data(await c.call(Rpc.GET_ARTIFACT_HTML, [item["id"]], notebook=nb,
                                                 retry=True))
@@ -531,8 +566,7 @@ async def _save(c: NotebookClient, nb: str, item: dict[str, Any], product_rows: 
         raise ValidationError(f"{item['title'] or item['id']!r} is {item['status']}, not ready",
                               hint=f"aistudio notebooklm product wait {nb} {item['id']}")
     target = _target(output, item, fmt)
-    if target.exists() and not overwrite:
-        raise ValidationError(f"{target} already exists", hint="pass --overwrite or another -o")
+    check_target(target, overwrite)
     row = next((r for r in product_rows if rows.text_at(r, 0) == item["id"]), None)
     page = rows.site_html(row) if item["kind"] == "site" else None
     if item["kind"] in ("audio", "video", "infographic", "slide-deck", "comic") or (
@@ -540,11 +574,10 @@ async def _save(c: NotebookClient, nb: str, item: dict[str, Any], product_rows: 
         link = rows.artifact_links(row).get(fmt)
         if link is None:
             raise NotFoundError(f"this {item['kind']} has no {fmt} file")
-        await c.download(link, target)
+        await c.download(link, target, page=fmt == "html")
     else:
         text = page or await _text_product(c, nb, item, row, fmt)
-        target.parent.mkdir(parents=True, exist_ok=True)
-        target.write_text(text, encoding="utf-8")
+        write_text(target, text)
     return {"id": item["id"], "title": item["title"], "kind": item["kind"], "format": fmt,
             "file": str(target.resolve()), "bytes": target.stat().st_size}
 
@@ -565,6 +598,8 @@ async def download_all(c: NotebookClient, ref: str, *, kind: str | None, folder:
         if name.casefold() in used:
             stem, dot, ext = name.rpartition(".")
             name = f"{stem} ({item['id'][:8]}){dot}{ext}"
+            if name.casefold() in used:
+                name = f"{stem} ({item['id']}){dot}{ext}"
         used.add(name.casefold())
         try:
             files.append(await _save(c, nb, item, product_rows, folder / name, fmt, overwrite))
@@ -591,6 +626,8 @@ async def start_research(c: NotebookClient, ref: str, query: str, *, deep: bool,
             return {"notebook": nb, **_quoted("deep-research", price)}
         payload = await c.call(Rpc.START_DEEP_RESEARCH, [None, [1], where, 5, nb], notebook=nb)
     else:
+        if max_quota is not None:
+            await _allow(c, "fast-research", max_quota)
         payload = await c.call(Rpc.START_FAST_RESEARCH, [where, None, 1, nb], notebook=nb)
     task = rows.text_at(payload, 0)
     if task is None:
@@ -615,7 +652,7 @@ async def find_research(c: NotebookClient, ref: str, task: str | None) -> tuple[
     if not runs:
         raise NotFoundError("this notebook has no research")
     if task is None:
-        return data["notebook"], max(runs, key=lambda r: r["created_at"] or "")
+        return data["notebook"], max(runs, key=lambda r: r["created_at"] or "9")
     return data["notebook"], app.pick(runs, task, "research", name="query")
 
 
@@ -623,13 +660,16 @@ async def wait_research(c: NotebookClient, ref: str, ids: list[str] | None, *, t
                         sleep: Sleep = asyncio.sleep, clock: Callable[[], float] = time.monotonic,
                         ) -> dict[str, Any]:
     deadline = clock() + timeout_s
-    delay = 3.0
+    delay, missing = 3.0, 0
     while True:
         data = await list_research(c, ref)
         runs = data["research"]
         run = next((r for r in runs if not ids or r["id"] in ids), None)
         if run is not None and run["status"] not in ("in_progress", "unknown"):
             return {"notebook": data["notebook"], **run}
+        missing = missing + 1 if run is None else 0
+        if missing >= 8:  # a new run can take a moment to show up in the list
+            raise NotFoundError("the research is not in the notebook")
         if clock() >= deadline:
             raise WaitTimeoutError(
                 f"the research was still running after {timeout_s:g} s",
@@ -639,9 +679,10 @@ async def wait_research(c: NotebookClient, ref: str, ids: list[str] | None, *, t
 
 
 async def import_research(c: NotebookClient, ref: str, task: str | None, *,
-                          urls: tuple[str, ...], limit: int | None, report: bool
+                          urls: tuple[str, ...], limit: int | None, report: bool | None
                           ) -> dict[str, Any]:
-    """Add a finished research run's sources (and its report) to the notebook."""
+    """Add a finished research run's sources to the notebook, and its report unless ``urls`` or
+    ``report`` say otherwise. What the notebook already has is left out."""
     nb, run = await find_research(c, ref, task)
     if run["status"] != "completed":
         raise ValidationError(f"the research is {run['status']}")
@@ -651,11 +692,14 @@ async def import_research(c: NotebookClient, ref: str, task: str | None, *,
         if missing:
             raise ValidationError(f"not in this research: {', '.join(missing)}")
         web = [s for s in web if s["url"] in urls]
-    have = {s["url"] for s in await app.list_sources(c, nb) if s["url"]}
+    web = list({s["url"]: s for s in reversed(web)}.values())[::-1]  # each link once
+    present = await app.list_sources(c, nb)
+    have = {s["url"] for s in present if s["url"]}
+    titles = {s["title"] for s in present if not s["url"]}
     new = [s for s in web if s["url"] not in have][:limit]
     entries: list[Any] = [[None, None, [s["url"], s["title"]], *[None] * 7, 2] for s in new]
-    if report:
-        docs = [s for s in run["sources"] if s["report"]]
+    if report or (report is None and not urls):
+        docs = [s for s in run["sources"] if s["report"] and s["title"] not in titles]
         entries = [[None, [s["title"], s["report"]], None, 3, *[None] * 6, 3]
                    for s in docs[:1]] + entries
     if not entries:

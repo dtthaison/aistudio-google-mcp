@@ -9,7 +9,7 @@ import re
 from datetime import datetime, timezone
 from typing import Any
 
-from aistudio._notebooklm.wire import BASE_URL, Rpc
+from aistudio._notebooklm.wire import BASE_URL, Rpc, unreadable_change
 from aistudio._rpc.wire import opt_index
 from aistudio.exceptions import SchemaDriftError
 
@@ -28,6 +28,8 @@ ARTIFACT_KINDS = {1: "audio", 2: "report", 3: "video", 5: "mind-map", 7: "infogr
                   12: "comic"}
 _APP_KINDS = {1: "flashcards", 2: "quiz", 4: "mind-map"}  # kind 4 holds three page apps
 VIDEO_LOOKS = {1: "explainer", 2: "brief", 3: "cinematic", 4: "short"}
+AUDIO_LOOKS = {1: "deep-dive", 2: "brief", 3: "critique", 4: "debate", 6: "immersive"}
+COMIC_SIZES = {1: "one-page", 2: "medium", 3: "long"}
 _PROMPT_AT = {1: (6, 1, 0), 2: (7, 1, 5), 3: (8, 2, 2), 4: (9, 1, 2), 7: (14, 0, 0),
               8: (16, 0, 0), 9: (18, 1, 0), 10: (24, 5, 1), 12: (38, 0, 0)}
 CHAT_GOALS = {1: "default", 2: "custom", 3: "learning-guide"}
@@ -143,7 +145,9 @@ def parse_settings(payload: Any) -> dict[str, Any]:
 
 def _percent(row: Any, *path: int) -> float | None:
     value = opt_index(row, *path)
-    return round(float(value), 3) if isinstance(value, (int, float)) else None
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        return None
+    return round(float(value), 6)
 
 
 def parse_quota(payload: Any) -> dict[str, Any]:
@@ -154,8 +158,9 @@ def parse_quota(payload: Any) -> dict[str, Any]:
         name = WINDOWS.get(code or 0, f"window_{code}")
         used, left = _percent(row, 6), _percent(row, 7)
         if used is None and left is not None:  # nothing used yet: the server leaves it out
-            used = round(100 - left, 3)
-        windows[name] = {"used_percent": used, "remaining_percent": left,
+            used = 100 - left
+        windows[name] = {"used_percent": None if used is None else round(used, 3),
+                         "remaining_percent": None if left is None else round(left, 3),
                          "resets_at": time_at(row, 5)}
     actions = []
     for row in list_at(payload, 3):
@@ -199,7 +204,9 @@ def parse_source(row: Any) -> dict[str, Any]:
 
 
 def _is_source(value: Any) -> bool:
-    title = opt_index(value, 1)
+    if not isinstance(value, list) or len(value) < 2:
+        return False  # a bare [id] could be anything, such as the notebook
+    title = value[1]
     return _source_id(opt_index(value, 0)) is not None and (title is None or isinstance(title, str))
 
 
@@ -217,12 +224,13 @@ def find_sources(payload: Any, depth: int = 4) -> list[dict[str, Any]]:
     return found
 
 
-def registered_source_id(payload: Any) -> str:
-    """The id inside ADD_SOURCE_FILE's reply (the first UUID in it)."""
-    match = re.search(r'"([0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12})"', json.dumps(payload))
-    if match is None:
-        raise SchemaDriftError(Rpc.ADD_SOURCE_FILE.value, (), "the new source's id")
-    return match.group(1)
+def registered_source_id(payload: Any, notebook_id: str) -> str:
+    """The id inside ADD_SOURCE_FILE's reply (its first UUID that is not the notebook's)."""
+    for found in re.findall(r'"([0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12})"',
+                            json.dumps(payload)):
+        if found != notebook_id:
+            return str(found)
+    raise unreadable_change(Rpc.ADD_SOURCE_FILE, (), "the new source's id")
 
 
 def strings(value: Any) -> list[str]:
@@ -366,7 +374,7 @@ def _is_mind_map(content: str) -> bool:
 def note_id(payload: Any) -> str:
     value = text_at(payload, 0) or text_at(payload, 0, 0)
     if value is None:
-        raise SchemaDriftError(Rpc.CREATE_NOTE.value, (0,), "note id")
+        raise unreadable_change(Rpc.CREATE_NOTE, (0,), "note id")
     return value
 
 
@@ -449,14 +457,20 @@ def _seconds(value: Any) -> float | None:
 
 
 def _make_options(row: Any, kind: str) -> dict[str, str | None]:
-    """The format and length a product was made with, where they change its price."""
+    """The format and length a product was made with, where they change its price; "unknown"
+    when the row does not say, so that nobody takes the cheap price for a dear one."""
+    def name(names: dict[int, str], block: list[Any], slot: int) -> str | None:
+        code = int_at(block, slot)
+        if not block:
+            return "unknown"
+        return None if code is None else names.get(code, "unknown")
+
     if kind == "video":
-        return {"format": VIDEO_LOOKS.get(int_at(row, 8, 2, 4) or 0), "length": None}
+        return {"format": name(VIDEO_LOOKS, list_at(row, 8, 2), 4), "length": None}
     if kind == "audio":
-        return {"format": "immersive" if int_at(row, 6, 1, 6) == 6 else None, "length": None}
+        return {"format": name(AUDIO_LOOKS, list_at(row, 6, 1), 6), "length": None}
     if kind == "comic":
-        return {"format": None, "length": {1: "one-page", 3: "long"}.get(int_at(row, 38, 0, 7)
-                                                                         or 0)}
+        return {"format": None, "length": name(COMIC_SIZES, list_at(row, 38, 0), 7)}
     return {"format": None, "length": None}
 
 
@@ -466,7 +480,7 @@ def parse_artifact(row: Any) -> dict[str, Any]:
         raise SchemaDriftError(Rpc.LIST_ARTIFACTS.value, (0,), "product id")
     kind, code = artifact_kind(row), int_at(row, 2) or 0
     status = ARTIFACT_STATUS.get(int_at(row, 4) or 0, "unknown")
-    if status == "completed" and kind in ("audio", "video", "infographic", "slide-deck", "comic") \
+    if status == "completed" and kind in ("audio", "video", "infographic", "slide-deck") \
             and not artifact_links(row):
         status = "in_progress"  # marked done before its file can be downloaded
     length = opt_index(row, 6, 6) if kind == "audio" else opt_index(row, 8, 5)
@@ -496,8 +510,18 @@ def started_artifact(payload: Any, rpc: Rpc) -> dict[str, Any]:
     row = opt_index(payload, 0)
     artifact_id = text_at(row, 0)
     if artifact_id is None:
-        raise SchemaDriftError(rpc.value, (0, 0), "the new product's id")
+        raise unreadable_change(rpc, (0, 0), "the new product's id")
     return {"id": artifact_id, "status": ARTIFACT_STATUS.get(int_at(row, 4) or 0, "pending")}
+
+
+def app_json(raw: str) -> dict[str, Any]:
+    try:
+        data = json.loads(raw)
+    except ValueError:
+        data = None
+    if not isinstance(data, dict):
+        raise SchemaDriftError(Rpc.GET_ARTIFACT_HTML.value, (0, 9, 3), "product JSON")
+    return data
 
 
 def app_data(payload: Any) -> tuple[str, Any]:
@@ -509,10 +533,7 @@ def app_data(payload: Any) -> tuple[str, Any]:
         raw = html.unescape(match.group(1)) if match else None
     if raw is None:
         raise SchemaDriftError(Rpc.GET_ARTIFACT_HTML.value, (0, 9, 3), "product data")
-    try:
-        return page, json.loads(raw)
-    except ValueError as exc:
-        raise SchemaDriftError(Rpc.GET_ARTIFACT_HTML.value, (0, 9, 3), "product JSON") from exc
+    return page, app_json(raw)
 
 
 def site_html(row: Any) -> str | None:
@@ -545,21 +566,25 @@ def _side(value: Any) -> str:
         return value
     blocks = value.get("flashcardContentBlock") if isinstance(value, dict) else None
     parts = [b.get("content") if b.get("type") == "text" else f"[{b.get('type', 'block')}]"
-             for b in blocks or [] if isinstance(b, dict)]
+             for b in _dicts(blocks)]
     return "\n".join(p for p in parts if isinstance(p, str))
+
+
+def _dicts(value: Any) -> list[dict[str, Any]]:
+    return [v for v in value if isinstance(v, dict)] if isinstance(value, list) else []
 
 
 def app_markdown(kind: str, title: str, data: Any) -> str:
     """A quiz, flashcard set or mind map as Markdown."""
     lines = [f"# {title}", ""]
     if kind == "quiz":
-        for n, q in enumerate(data.get("quiz", []), start=1):
-            lines += [f"## Question {n}", "", q.get("question", ""), ""]
+        for n, q in enumerate(_dicts(data.get("quiz")), start=1):
+            lines += [f"## Question {n}", "", str(q.get("question") or ""), ""]
             lines += [f"- [{'x' if o.get('isCorrect') else ' '}] {o.get('text', '')}"
-                      for o in q.get("answerOptions", [])]
+                      for o in _dicts(q.get("answerOptions"))]
             lines += ["", f"**Hint:** {q['hint']}", ""] if q.get("hint") else [""]
     elif kind == "flashcards":
-        for n, card in enumerate(data.get("flashcards", []), start=1):
+        for n, card in enumerate(_dicts(data.get("flashcards")), start=1):
             lines += [f"## Card {n}", "", f"**Q:** {_side(card.get('f'))}", "",
                       f"**A:** {_side(card.get('b'))}", ""]
     else:
@@ -567,7 +592,7 @@ def app_markdown(kind: str, title: str, data: Any) -> str:
         while stack:
             node, depth = stack.pop()
             lines.append(f"{'  ' * depth}- {node.get('name', '')}")
-            stack += [(c, depth + 1) for c in reversed(node.get("children") or [])]
+            stack += [(c, depth + 1) for c in reversed(_dicts(node.get("children")))]
     return "\n".join(lines).rstrip() + "\n"
 
 

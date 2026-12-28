@@ -12,18 +12,19 @@ import mimetypes
 import re
 import tempfile
 import time
-from collections.abc import Awaitable, Callable
+from collections.abc import Awaitable, Callable, Iterator
+from contextlib import contextmanager
 from pathlib import Path
 from typing import Any
 from urllib.parse import parse_qs, urlencode, urlparse
 
 from aistudio._notebooklm import rows
 from aistudio._notebooklm.client import NotebookClient
-from aistudio._notebooklm.wire import Rpc, frames, status_error
+from aistudio._notebooklm.wire import Rpc, frames, status_error, unreadable_change
 from aistudio._rpc.wire import opt_index
 from aistudio.exceptions import (
+    AIStudioError,
     NotFoundError,
-    SchemaDriftError,
     ServerError,
     ValidationError,
     WaitTimeoutError,
@@ -50,6 +51,17 @@ GOALS = {"default": 1, "custom": 2, "learning-guide": 3}
 LENGTHS = {"default": 1, "longer": 4, "shorter": 5}
 ROLE_CODES = {"editor": 2, "viewer": 3}
 Sleep = Callable[[float], Awaitable[None]]
+
+
+@contextmanager
+def _already_made(what: str, item: str) -> Iterator[None]:
+    """A later step failed: say which half-made thing is in the notebook."""
+    try:
+        yield
+    except AIStudioError as exc:
+        exc.hint = f"the {what} {item} is in the notebook but not finished: look at it, or " \
+                   "delete it, before running this again"
+        raise
 
 
 def nested(ids: list[str]) -> list[Any]:
@@ -238,7 +250,7 @@ async def add_text(c: NotebookClient, nb: str, title: str, text: str) -> dict[st
 def _added(payload: Any, what: str) -> dict[str, Any]:
     found = rows.find_sources(payload)
     if len(found) != 1:
-        raise SchemaDriftError(Rpc.ADD_SOURCE.value, (), f"the added source for {what!r}")
+        raise unreadable_change(Rpc.ADD_SOURCE, (), f"the added source for {what!r}")
     return found[0]
 
 
@@ -258,10 +270,11 @@ async def add_file(c: NotebookClient, nb: str, path: Path, title: str | None = N
     kind = _FILE_TYPES.get(suffix) or mimetypes.guess_type(path.name)[0] or "text/plain"
     # The server reads the file type from the registered name, so it keeps its extension.
     source = rows.registered_source_id(
-        await c.call(Rpc.ADD_SOURCE_FILE, [[[path.name]], nb, OPTIONS], notebook=nb))
-    await c.upload(path, notebook=nb, source_id=source, filename=path.name, content_type=kind)
-    if title:
-        await _rename(c, nb, source, title)
+        await c.call(Rpc.ADD_SOURCE_FILE, [[[path.name]], nb, OPTIONS], notebook=nb), nb)
+    with _already_made("source", source):
+        await c.upload(path, notebook=nb, source_id=source, filename=path.name, content_type=kind)
+        if title:
+            await _rename(c, nb, source, title)
     return {"id": source, "title": name, "status": "processing"}
 
 
@@ -293,7 +306,8 @@ async def add_drive(c: NotebookClient, nb: str, ref: str, *, kind: str | None, t
         params = [[spec], nb, [2], [1, *_NO_CONTEXT, [1]]]
         source = _added(await c.call(Rpc.ADD_SOURCE, params, notebook=nb), ref)
         if title and source["title"] != title:
-            await _rename(c, nb, source["id"], title)
+            with _already_made("source", source["id"]):
+                await _rename(c, nb, source["id"], title)
             source["title"] = title
         return source
     if not title or not Path(title).suffix:
@@ -315,10 +329,14 @@ async def wait_sources(c: NotebookClient, nb: str, ids: list[str], *, timeout_s:
                        ) -> list[dict[str, Any]]:
     """Wait until every source is ready; one that failed stays in the result with its status."""
     deadline = clock() + timeout_s
-    delay = 2.0
+    delay, looks = 2.0, 0
     while True:
         found = {s["id"]: s for s in await list_sources(c, nb)}
         states = [found.get(i, {"id": i, "title": "", "status": "missing"}) for i in ids]
+        gone = [s["id"] for s in states if s["status"] == "missing"]
+        looks = looks + 1 if gone else 0
+        if looks >= 5:  # a new source can take a moment to show up in the list
+            raise NotFoundError(f"not in the notebook any more: {', '.join(gone)}")
         waiting = [s for s in states if s["status"] not in ("ready", "error")]
         if not waiting:
             return states
@@ -351,7 +369,8 @@ def junk_sources(sources: list[dict[str, Any]]) -> list[dict[str, Any]]:
     stays: it is the one that may carry a title or a label)."""
     seen: set[str] = set()
     junk = []
-    for s in sorted(sources, key=lambda s: s["created_at"] or ""):
+    # The list is newest first; reversing it keeps the older one when two times are the same.
+    for s in sorted(reversed(sources), key=lambda s: s["created_at"] or "9"):
         key = s["url"] or s["drive_id"]
         if s["status"] == "error":
             junk.append({**s, "reason": "failed to load"})
@@ -440,7 +459,7 @@ async def add_book(c: NotebookClient, ref: str, book: str) -> dict[str, Any]:
     spec[15] = [1, item["id"], item["title"], item["description_html"], item["cover_url"],
                 item["kind"], item["authors"]]
     payload = await c.call(Rpc.ADD_SOURCES_ASYNC, [[spec], nb, OPTIONS], notebook=nb)
-    return {"id": rows.registered_source_id(payload), "title": item["title"],
+    return {"id": rows.registered_source_id(payload, nb), "title": item["title"],
             "status": "processing"}
 
 
@@ -567,7 +586,8 @@ async def create_note(c: NotebookClient, ref: str, title: str, content: str) -> 
     nb = await notebook_id(c, ref)
     created = rows.note_id(await c.call(Rpc.CREATE_NOTE, [nb, "", [1], None, title], notebook=nb))
     # The create call ignores the text, so the note is filled by an update.
-    await c.call(Rpc.UPDATE_NOTE, [nb, created, [[[content, title, [], 0]]]], notebook=nb)
+    with _already_made("note", created):
+        await c.call(Rpc.UPDATE_NOTE, [nb, created, [[[content, title, [], 0]]]], notebook=nb)
     return {"id": created, "title": title, "notebook": nb}
 
 
@@ -620,6 +640,8 @@ async def generate_labels(c: NotebookClient, ref: str, *, all_sources: bool) -> 
 async def update_label(c: NotebookClient, ref: str, label: str, *, name: str | None = None,
                        emoji: str | None = None, add: tuple[str, ...] = (),
                        remove: tuple[str, ...] = ()) -> dict[str, Any]:
+    if name is not None and not name.strip():
+        raise ValidationError("the name cannot be empty")
     nb = await notebook_id(c, ref)
     item = pick(await list_labels(c, nb), label, "label", name="name")
     changes: list[list[Any]] = []
@@ -656,11 +678,13 @@ async def create_collection(c: NotebookClient, name: str) -> dict[str, Any]:
 async def update_collection(c: NotebookClient, ref: str, *, name: str | None = None,
                             emoji: str | None = None, add: tuple[str, ...] = (),
                             remove: tuple[str, ...] = ()) -> dict[str, Any]:
+    if name is not None and not name.strip():
+        raise ValidationError("the name cannot be empty")
     item = pick(await list_collections(c), ref, "collection", name="name")
     changes: list[Any] = []
     if name is not None or emoji is not None:
-        label = [name or item["name"]] + ([emoji] if emoji is not None else [])
-        changes.append([[label]])
+        icon = item["emoji"] if emoji is None else emoji
+        changes.append([[[name or item["name"]] + ([icon] if icon is not None else [])]])
     for notebook in add:
         changes.append([[None, None, None, [[await notebook_id(c, notebook)]]], []])
     for notebook in remove:

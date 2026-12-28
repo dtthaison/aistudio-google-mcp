@@ -11,6 +11,7 @@ import click
 from rich.table import Table
 
 from aistudio._app import notebooklm as app
+from aistudio._app.notebooklm_studio import check_target, write_text
 from aistudio._auth.session import Session
 from aistudio._notebooklm.client import NotebookClient
 from aistudio.cli.error_handler import handle_errors
@@ -396,12 +397,11 @@ def source_add(state: CliState, notebook: str, items: tuple[str, ...], text: str
                 added.append(await app.add_drive(c, nb, drive, kind=drive_type, title=title))
             for item in items:
                 if "://" in item:
-                    new = await app.add_url(c, nb, item)
+                    added.append(await app.add_url(c, nb, item))
                     if title:
-                        new = await app.rename_source(c, nb, new["id"], title)
+                        added[-1] = await app.rename_source(c, nb, added[-1]["id"], title)
                 else:
-                    new = await app.add_file(c, nb, Path(item).expanduser(), title)
-                added.append(new)
+                    added.append(await app.add_file(c, nb, Path(item).expanduser(), title))
         except Exception:
             if added:
                 stderr.print("Already added: " + ", ".join(a["id"] for a in added), markup=False)
@@ -446,14 +446,16 @@ def source_wait(state: CliState, notebook: str, items: tuple[str, ...], timeout:
 @click.option("--html", "as_html", is_flag=True, help="The page NotebookLM shows, as HTML.")
 @click.option("-o", "--output", type=click.Path(dir_okay=False, path_type=Path),
               help="Write the text to a file.")
+@click.option("--overwrite", is_flag=True, help="Replace the -o file if it is already there.")
 @common
 def source_text(state: CliState, notebook: str, source_ref: str, as_html: bool,
-                output: Path | None, json_output: bool) -> None:
+                output: Path | None, overwrite: bool, json_output: bool) -> None:
     """Print the full text NotebookLM read from a source (free)."""
+    if output is not None:
+        check_target(output, overwrite)
     data = run(state, lambda c: app.source_text(c, notebook, source_ref, as_html=as_html))
     if output is not None:
-        output.parent.mkdir(parents=True, exist_ok=True)
-        output.write_text(data.pop("text"), encoding="utf-8")
+        write_text(output, data.pop("text"))
         data["file"] = str(output.resolve())
     emit(data, json_output=json_output,
          render=lambda d: line(d["text"] if "text" in d else d["file"]))
@@ -525,7 +527,7 @@ def source_append(state: CliState, notebook: str, source_ref: str, text: str | N
 @common
 def source_refresh(state: CliState, notebook: str, source_ref: str, check: bool,
                    json_output: bool) -> None:
-    """Read a link or Drive source again, or only --check whether it changed."""
+    """Read a Google Drive source again, or only --check whether a source changed."""
     work = app.source_is_fresh if check else app.refresh_source
     emit(run(state, lambda c: work(c, notebook, source_ref)), json_output=json_output,
          render=fields)
@@ -552,8 +554,12 @@ def source_delete(state: CliState, notebook: str, items: tuple[str, ...], yes: b
                   json_output: bool) -> None:
     """Delete sources from a notebook."""
     async def work(c: NotebookClient) -> Data:
-        nb, ids = await app.source_ids(c, notebook, items)
-        confirm_or_fail(f"Delete {len(ids)} source(s) ({', '.join(items)}) from notebook {nb}?",
+        nb = await app.notebook_id(c, notebook)
+        found = await app.list_sources(c, nb)
+        chosen = {s["id"]: s for s in (app.pick(found, i, "source") for i in items)}
+        ids = list(chosen)
+        names = "; ".join(s["title"] or s["id"] for s in chosen.values())
+        confirm_or_fail(f"Delete {len(ids)} source(s) from notebook {nb}: {names}?",
                         yes=yes, json_output=json_output)
         return await app.delete_sources(c, nb, ids)
 
@@ -845,11 +851,14 @@ def share_status(state: CliState, notebook: str, json_output: bool) -> None:
 def share_public(state: CliState, notebook: str, public: bool, yes: bool,
                  json_output: bool) -> None:
     """Turn a notebook's public link on or off."""
-    if public:
-        confirm_or_fail(f"Let anyone with the link open {notebook!r} and its sources?", yes=yes,
-                        json_output=json_output)
-    emit(run(state, lambda c: app.set_public(c, notebook, public)), json_output=json_output,
-         render=fields)
+    async def work(c: NotebookClient) -> Data:
+        item = await app.get_notebook(c, notebook)
+        if public:
+            confirm_or_fail(f"Let anyone with the link open {item['title']!r} and its sources?",
+                            yes=yes, json_output=json_output)
+        return await app.set_public(c, item["id"], public)
+
+    emit(run(state, work), json_output=json_output, render=fields)
 
 
 @share.command("view")
@@ -876,11 +885,14 @@ def share_add(state: CliState, notebook: str, emails: tuple[str, ...], role: str
     """Give people access to a notebook, or change their role."""
     if message and not notify:
         raise ValidationError("--message goes with --notify")
-    confirm_or_fail(f"Give {', '.join(emails)} {role} access to {notebook!r}?", yes=yes,
-                    json_output=json_output)
-    emit(run(state, lambda c: app.share_with(c, notebook, emails, role=role, notify=notify,
-                                             message=message)),
-         json_output=json_output, render=fields)
+    async def work(c: NotebookClient) -> Data:
+        item = await app.get_notebook(c, notebook)
+        confirm_or_fail(f"Give {', '.join(emails)} {role} access to {item['title']!r}?", yes=yes,
+                        json_output=json_output)
+        return await app.share_with(c, item["id"], emails, role=role, notify=notify,
+                                    message=message)
+
+    emit(run(state, work), json_output=json_output, render=fields)
 
 
 @share.command("remove")
@@ -891,7 +903,10 @@ def share_add(state: CliState, notebook: str, emails: tuple[str, ...], role: str
 def share_remove(state: CliState, notebook: str, emails: tuple[str, ...], yes: bool,
                  json_output: bool) -> None:
     """Take people's access to a notebook away."""
-    confirm_or_fail(f"Take access to {notebook!r} away from {', '.join(emails)}?", yes=yes,
-                    json_output=json_output)
-    emit(run(state, lambda c: app.share_with(c, notebook, emails, role=None)),
-         json_output=json_output, render=fields)
+    async def work(c: NotebookClient) -> Data:
+        item = await app.get_notebook(c, notebook)
+        confirm_or_fail(f"Take access to {item['title']!r} away from {', '.join(emails)}?",
+                        yes=yes, json_output=json_output)
+        return await app.share_with(c, item["id"], emails, role=None)
+
+    emit(run(state, work), json_output=json_output, render=fields)

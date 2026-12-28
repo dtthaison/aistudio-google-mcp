@@ -17,9 +17,9 @@ from urllib.parse import quote
 from aistudio._rpc.wire import opt_index
 from aistudio.exceptions import (
     AIStudioError,
-    AuthError,
     SchemaDriftError,
     ServerError,
+    ValidationError,
     error_from_http,
     error_from_status,
 )
@@ -31,7 +31,6 @@ CHAT_URL = (f"{BASE_URL}/_/LabsTailwindUi/data/google.internal.labs.tailwind.orc
             "LabsTailwindOrchestrationService/GenerateFreeFormStreamed")
 UPLOAD_URL = f"{BASE_URL}/upload/_/"
 
-_LOGIN_HINT = 'run "aistudio login"'
 _QUOTA_HINT = 'see what is left: "aistudio notebooklm usage"'
 _FIRST_RUN_HINT = ('check the id with "aistudio notebooklm list"; an account that has never '
                    f"opened NotebookLM must open {BASE_URL} once in its own browser first")
@@ -97,6 +96,16 @@ class Rpc(str, Enum):
     LIST_QUOTA = "EylDcb"
 
 
+MAYBE_DONE = ("the change may have been made: look at the notebook before running this again")
+
+
+def unreadable_change(rpc: Rpc, path: tuple[int, ...], what: str) -> SchemaDriftError:
+    """A change was accepted but its reply cannot be read, so it must not simply be run again."""
+    err = SchemaDriftError(rpc.value, path, what)
+    err.hint = MAYBE_DONE
+    return err
+
+
 def _dumps(value: Any) -> str:
     return json.dumps(value, separators=(",", ":"), ensure_ascii=False)
 
@@ -150,8 +159,8 @@ def status_error(what: str, status: Any) -> AIStudioError | None:
 def http_error(what: str, status: int) -> AIStudioError:
     """An HTTP error reply; its body is an HTML page, so it is left out."""
     message = f"NotebookLM {what} failed (HTTP {status})"
-    if status == 400:  # a stale page token answers 400 as well as a bad request
-        return AuthError(message, hint=_LOGIN_HINT)
+    if status == 400:  # sent with a page token read just before, so the sign-in is not the cause
+        return ValidationError(message)
     base = error_from_http(status, "")
     return type(base)(message, hint=base.hint, retriable=base.retriable)
 

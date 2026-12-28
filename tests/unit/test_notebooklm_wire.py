@@ -84,7 +84,7 @@ def test_parse_quota_names_known_actions_and_keeps_unknown_ones():
                                              "resets_at": "2023-11-14T22:13:20Z"}
     assert quota["windows"]["window_7"]["used_percent"] == 0
     assert quota["actions"] == [
-        {"code": 1, "action": "audio", "available": True, "cost_percent": 8.683},
+        {"code": 1, "action": "audio", "available": True, "cost_percent": 8.6833},
         {"code": 33, "action": None, "available": False, "cost_percent": 15.1}]
 
 
@@ -115,9 +115,11 @@ def test_find_sources_finds_all_and_nothing():
 
 
 def test_registered_source_id():
-    assert rows.registered_source_id([[[[SRC], "a.pdf"]]]) == SRC
-    with pytest.raises(SchemaDriftError):
-        rows.registered_source_id([[]])
+    assert rows.registered_source_id([[ART], [[[SRC], "a.pdf"]]], ART) == SRC
+    with pytest.raises(SchemaDriftError) as caught:
+        rows.registered_source_id([[ART]], ART)
+    assert "may have been made" in caught.value.hint
+    assert rows.find_sources([ART]) == []
 
 
 def test_parse_source_text_and_guide():
@@ -288,3 +290,31 @@ def test_comics_and_sites():
 def test_an_immersive_audio_remembers_its_format():
     audio = artifact(1, 4, s6=[None, [None, None, None, [], "en", None, 6, None, 5]])
     assert rows.parse_artifact(audio)["format"] == "immersive"
+
+
+def test_a_price_that_is_not_a_number_is_no_price():
+    quota = rows.parse_quota([None, [], None, [[1, True, 6, 3, None, False]]])
+    assert quota["actions"][0]["cost_percent"] is None
+
+
+def test_options_that_change_the_price_are_unknown_when_the_row_lacks_them():
+    video = artifact(3, 4)
+    assert rows.parse_artifact(video)["format"] == "unknown"
+    video = pad({**dict(enumerate(artifact(3, 4))), 8: [None, None, [[], "en", None, None, 9]]}, 20)
+    assert rows.parse_artifact(video)["format"] == "unknown"
+    assert rows.parse_artifact(artifact(1, 4, s6=[None, ["p"]]))["format"] is None
+
+
+@pytest.mark.parametrize("data", [
+    {"quiz": None}, {"quiz": [None, {"question": None, "answerOptions": None}]},
+    {"flashcards": [3, {"f": {"flashcardContentBlock": None}}]}, {"children": [None, {}]}, {},
+])
+def test_odd_product_data_does_not_break_the_markdown(data):
+    for kind in ("quiz", "flashcards", "mind-map"):
+        assert rows.app_markdown(kind, "T", data).startswith("# T")
+
+
+def test_product_data_must_be_an_object():
+    for raw in ("", "null", "[]"):
+        with pytest.raises(SchemaDriftError):
+            rows.app_json(raw)
