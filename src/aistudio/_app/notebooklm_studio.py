@@ -34,20 +34,24 @@ from aistudio.exceptions import (
     WaitTimeoutError,
 )
 
-CREATE_OPTIONS: list[Any] = [*OPTIONS, [[1, 4, 8, 2, 3, 6]]]
+CREATE_OPTIONS: list[Any] = [*OPTIONS, [[1, 25, 4, 8, 10, 14, 2, 3, 6]]]  # as the page sends it
 
-AUDIO_FORMATS = {"deep-dive": 1, "brief": 2, "critique": 3, "debate": 4}
+AUDIO_FORMATS = {"deep-dive": 1, "brief": 2, "critique": 3, "debate": 4, "immersive": 6}
 AUDIO_LENGTHS = {"short": 1, "default": 2, "long": 3}
+IMMERSIVE_MINUTES = ("5", "10", "20", "30", "40")
 VIDEO_FORMATS = {"explainer": 1, "brief": 2, "cinematic": 3, "short": 4}
 VIDEO_STYLES = {"auto": 1, "custom": 0, "classic": 2, "whiteboard": 3, "heritage": 4,
                 "paper-craft": 5, "watercolor": 6, "anime": 7, "retro-print": 8, "kawaii": 9}
 SLIDE_FORMATS = {"detailed": 1, "presenter": 2}
-SLIDE_LENGTHS = {"default": 1, "short": 2}
+SLIDE_LENGTHS = {"default": 3, "short": 2}
 ORIENTATIONS = {"landscape": 1, "portrait": 2, "square": 3}
 DETAILS = {"concise": 1, "standard": 2, "detailed": 3}
 INFOGRAPHIC_STYLES = {"auto": 1, "sketch-note": 2, "professional": 3, "bento-grid": 4,
                       "editorial": 5, "instructional": 6, "bricks": 7, "clay": 8, "anime": 9,
                       "kawaii": 10, "scientific": 11}
+COMIC_STYLES = {"default": 6, "watercolor": 1, "kawaii": 2, "fantasy": 3}
+COMIC_LENGTHS = {"one-page": 1, "medium": 2, "long": 3}
+COMIC_FORMATS = {"landscape": 0, "portrait": 1}
 QUANTITIES = {"fewer": 1, "standard": 2, "more": 3}
 DIFFICULTIES = {"easy": 1, "medium": 2, "hard": 3}
 QUESTION_TYPES = {"fill-in-the-blank": 1, "multiple-choice": 2, "multiple-select": 3,
@@ -66,13 +70,14 @@ REPORTS = {
                   "reader-friendly format. Include an attention-grabbing introduction, "
                   "well-organized sections, and a compelling conclusion with takeaways."),
 }
-# Kinds that take a language of their own; the others follow the account's output language.
-KINDS = ("audio", "video", "slide-deck", "infographic", "report", "data-table", "quiz",
-         "flashcards", "mind-map")
+KINDS = ("audio", "video", "slide-deck", "infographic", "comic", "site", "report", "quiz",
+         "flashcards", "mind-map", "data-table")
+MAKEABLE = KINDS[:-1]  # NotebookLM turned "Data Table" off; old tables can still be saved
 FORMATS: dict[str, tuple[str, ...]] = {
     "audio": ("mp4",), "video": ("mp4",), "infographic": ("png",), "slide-deck": ("pdf", "pptx"),
     "report": ("md",), "data-table": ("csv", "json"), "quiz": ("json", "md", "html"),
     "flashcards": ("json", "md", "html"), "mind-map": ("json", "md", "html"),
+    "comic": ("pdf",), "site": ("html",),
 }
 SUFFIXES = {"audio": ".m4a"}
 DISCOVERY = {"default": 1, "curious": 3}
@@ -93,9 +98,13 @@ class Quote:
         return {"action": self.action, "estimated_percent": self.percent, "used_percent": self.used}
 
 
-def price_name(kind: str, fmt: str | None) -> str:
-    """The name of the action NotebookLM prices: two video formats have prices of their own."""
-    return f"video-{fmt}" if kind == "video" and fmt in ("cinematic", "short") else kind
+def price_name(kind: str, fmt: str | None = None, length: str | None = None) -> str:
+    """The name of the action NotebookLM prices: some formats and lengths have their own price."""
+    if (kind, fmt) in (("video", "cinematic"), ("video", "short"), ("audio", "immersive")):
+        return f"{kind}-{fmt}"
+    if kind == "comic" and length in ("one-page", "long"):
+        return f"{kind}-{length}"
+    return kind
 
 
 async def quote(c: NotebookClient, action: str) -> Quote:
@@ -142,7 +151,7 @@ class Product:
 
     @property
     def action(self) -> str:
-        return price_name(self.kind, self.options.get("format"))
+        return price_name(self.kind, self.options.get("format"), self.options.get("length"))
 
 
 def check_product(product: Product) -> None:
@@ -156,14 +165,19 @@ def check_product(product: Product) -> None:
             raise ValidationError("--style custom and --style-prompt go together")
     if product.kind == "report" and o.get("format") == "custom" and not product.prompt:
         raise ValidationError("a custom report needs a prompt")
-    if product.kind == "data-table" and not product.prompt:
-        raise ValidationError("a data table needs a prompt that says what to list")
+    if product.kind == "audio":
+        if o.get("format") == "immersive" and o.get("length"):
+            raise ValidationError("an immersive audio takes --minutes, not --length")
+        if o.get("format") != "immersive" and o.get("minutes"):
+            raise ValidationError("--minutes goes with --format immersive")
 
 
 def _video(p: Product, single: list[Any]) -> list[Any]:
     o = p.options
-    video = [single, p.language, p.prompt, None, VIDEO_FORMATS[o.get("format") or "explainer"]]
-    if o.get("format") != "cinematic":
+    cinematic = o.get("format") == "cinematic"  # the page sends no language for these
+    video = [single, None if cinematic else p.language, p.prompt, None,
+             VIDEO_FORMATS[o.get("format") or "explainer"]]
+    if not cinematic:
         style = o.get("style") or "auto"
         video.append(None if style == "custom" else VIDEO_STYLES[style])
         if style == "custom":
@@ -197,12 +211,17 @@ def _quiz(p: Product) -> list[Any]:
     return [None, [2, None, p.prompt, p.language, None, None, None, levels]]
 
 
-def create_params(nb: str, ids: list[str], p: Product) -> list[Any]:
-    """CREATE_ARTIFACT's request: the options sit at a slot that depends on the kind."""
+def create_params(nb: str, ids: list[str], p: Product, later: bool = False) -> list[Any]:
+    """CREATE_ARTIFACT's request: the options sit at a slot that depends on the kind.
+    ``later`` is the page's "Generate later"."""
     o = p.options
     single = [[i] for i in ids]
     code, slot, config = 0, 0, []
-    if p.kind == "audio":
+    if p.kind == "audio" and o.get("format") == "immersive":
+        code, slot = 1, 6
+        config = [None, [p.prompt, None, None, single, p.language, None,
+                         AUDIO_FORMATS["immersive"], None, int(o.get("minutes") or 5)]]
+    elif p.kind == "audio":
         code, slot = 1, 6
         config = [None, [p.prompt, AUDIO_LENGTHS[o.get("length") or "default"], None, single,
                          p.language, None, AUDIO_FORMATS[o.get("format") or "deep-dive"]]]
@@ -223,18 +242,23 @@ def create_params(nb: str, ids: list[str], p: Product) -> list[Any]:
         code, slot = 8, 16
         config = [[p.prompt, p.language, SLIDE_FORMATS[o.get("format") or "detailed"],
                    SLIDE_LENGTHS[o.get("length") or "default"]]]
-    elif p.kind == "data-table":
-        code, slot, config = 9, 18, [None, [p.prompt, p.language]]
+    elif p.kind == "site":
+        code, slot, config = 10, 24, [*[None] * 5, [1, p.prompt, p.language]]
+    elif p.kind == "comic":
+        code, slot = 12, 38
+        config = [[p.prompt, p.language, COMIC_STYLES[o.get("style") or "default"], None, None,
+                   None, COMIC_FORMATS[o.get("format") or "landscape"],
+                   COMIC_LENGTHS[o.get("length") or "medium"]]]
     else:
         raise ValidationError(f"unknown product {p.kind!r}")
     descriptor: list[Any] = [None, None, code, nested(ids)]
     descriptor += [None] * (slot - len(descriptor)) + [config]
-    return [CREATE_OPTIONS, nb, descriptor]
+    return [CREATE_OPTIONS, nb, descriptor, *([None, None, None, [1]] if later else [])]
 
 
 async def generate(c: NotebookClient, ref: str, product: Product, *, sources: tuple[str, ...] = (),
-                   max_quota: float | None = None, wait_s: float | None = None,
-                   output: Path | None = None, fmt: str | None = None,
+                   max_quota: float | None = None, later: bool = False,
+                   wait_s: float | None = None, output: Path | None = None, fmt: str | None = None,
                    on_start: Callable[[dict[str, Any]], None] | None = None,
                    sleep: Sleep = asyncio.sleep, clock: Callable[[], float] = time.monotonic,
                    ) -> dict[str, Any]:
@@ -252,7 +276,7 @@ async def generate(c: NotebookClient, ref: str, product: Product, *, sources: tu
     if product.language is None:
         product = replace(product, language=await app.output_language(c) or "en")
     started = rows.started_artifact(
-        await c.call(Rpc.CREATE_ARTIFACT, create_params(nb, ids, product), notebook=nb),
+        await c.call(Rpc.CREATE_ARTIFACT, create_params(nb, ids, product, later), notebook=nb),
         Rpc.CREATE_ARTIFACT)
     result = {"notebook": nb, "kind": product.kind, **started, "quota": price.to_dict()}
     return await _follow(c, nb, result, wait_s=wait_s, output=output, fmt=fmt, on_start=on_start,
@@ -310,7 +334,8 @@ async def list_products(c: NotebookClient, nb: str, kind: str | None = None
     if kind in (None, "mind-map"):
         notes = rows.parse_notes(await c.call(Rpc.LIST_NOTES, [nb], notebook=nb, retry=True))
         items += [{"id": n["id"], "title": n["title"], "kind": "mind-map", "status": "completed",
-                   "format": None, "prompt": None, "seconds": None, "source_ids": [],
+                   "format": None, "length": None, "prompt": None, "seconds": None,
+                   "source_ids": [],
                    "created_at": n["updated_at"], "stored_as": "note"}
                   for n in notes if n["is_mind_map"]]
     return [i for i in items if kind is None or i["kind"] == kind]
@@ -352,7 +377,7 @@ async def retry_product(c: NotebookClient, ref: str, product: str, *, max_quota:
     if item["status"] != "failed":
         raise ValidationError(f"only a failed product can be tried again; this one is "
                               f"{item['status']}")
-    price = await _allow(c, price_name(item["kind"], item["format"]), max_quota)
+    price = await _allow(c, price_name(item["kind"], item["format"], item["length"]), max_quota)
     if max_quota is None:
         return {"notebook": nb, "id": item["id"], **_quoted(item["kind"], price)}
     started = rows.started_artifact(await c.call(
@@ -509,13 +534,15 @@ async def _save(c: NotebookClient, nb: str, item: dict[str, Any], product_rows: 
     if target.exists() and not overwrite:
         raise ValidationError(f"{target} already exists", hint="pass --overwrite or another -o")
     row = next((r for r in product_rows if rows.text_at(r, 0) == item["id"]), None)
-    if item["kind"] in ("audio", "video", "infographic", "slide-deck"):
+    page = rows.site_html(row) if item["kind"] == "site" else None
+    if item["kind"] in ("audio", "video", "infographic", "slide-deck", "comic") or (
+            item["kind"] == "site" and page is None):
         link = rows.artifact_links(row).get(fmt)
         if link is None:
             raise NotFoundError(f"this {item['kind']} has no {fmt} file")
         await c.download(link, target)
     else:
-        text = await _text_product(c, nb, item, row, fmt)
+        text = page or await _text_product(c, nb, item, row, fmt)
         target.parent.mkdir(parents=True, exist_ok=True)
         target.write_text(text, encoding="utf-8")
     return {"id": item["id"], "title": item["title"], "kind": item["kind"], "format": fmt,

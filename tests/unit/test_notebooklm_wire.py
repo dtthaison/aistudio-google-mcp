@@ -78,14 +78,14 @@ def test_parse_notebook():
 
 def test_parse_quota_names_known_actions_and_keeps_unknown_ones():
     quota = rows.parse_quota([None, [[0, 0, 0, 0, 1, [1700000000], 3.70956, 96.29],
-                                     [0, 0, 0, 0, 7, None, 1, 99]], None,
-                              [[1, True, 6, 3, None, 8.6833], [30, False, None, 1, None, 15.1]]])
+                                     [0, 0, 0, 0, 7, None, None, 100.0]], None,
+                              [[1, True, 6, 3, None, 8.6833], [33, False, None, 1, None, 15.1]]])
     assert quota["windows"]["five_hour"] == {"used_percent": 3.71, "remaining_percent": 96.29,
                                              "resets_at": "2023-11-14T22:13:20Z"}
-    assert "window_7" in quota["windows"]
+    assert quota["windows"]["window_7"]["used_percent"] == 0
     assert quota["actions"] == [
         {"code": 1, "action": "audio", "available": True, "cost_percent": 8.683},
-        {"code": 30, "action": None, "available": False, "cost_percent": 15.1}]
+        {"code": 33, "action": None, "available": False, "cost_percent": 15.1}]
 
 
 def source_row(code=5, status=2, sid=(SRC,), meta=None, title="Page"):
@@ -145,13 +145,14 @@ def test_parse_fresh():
 
 
 def test_parse_turns_oldest_first_with_citations():
-    cite = [["c1"], [None, None, 0.5, [[None, 0, 4]], [[[0, 4, ["Tall"]]]], [[[SRC], "c1"]]]]
+    blocks = [[0, 5, [[[0, 5, ["Title"]]]]], [5, 9, [[[5, 9, ["Tall"]]]]]]
+    cite = [["c1"], [None, None, 0.5, [[None, 0, 4]], [blocks], [[[SRC], ART]], ["c1"]]]
     answer = ["41 m [1]", None, ["chat", "turn", 1], None, [None, None, None, [cite], 1]]
     payload = [[["b", [1700000001], 2, None, [answer]], ["a", [1700000000], 1, "How tall?"]]]
     turns = rows.parse_turns(payload)
     assert [t["role"] for t in turns] == ["user", "notebooklm"]
     assert turns[0]["text"] == "How tall?"
-    assert turns[1]["references"][0]["text"] == "Tall"
+    assert turns[1]["references"] == [{"number": 1, "source_id": SRC, "text": "Title\nTall"}]
 
 
 def test_parse_notes_skips_deleted_and_marks_mind_maps():
@@ -227,6 +228,9 @@ def test_app_data_from_the_slot_or_the_page():
     assert "- [x] A\n- [ ] B" in text and "**Hint:** H" in text
     cards = rows.app_markdown("flashcards", "T", {"flashcards": [{"f": "front", "b": "back"}]})
     assert "**Q:** front" in cards and "**A:** back" in cards
+    block = {"flashcardContentBlock": [{"type": "text", "content": "17"}, {"type": "image"}]}
+    cards = rows.app_markdown("flashcards", "T", {"flashcards": [{"f": "Q", "b": block}]})
+    assert "**A:** 17\n[image]" in cards
     tree = {"name": "R", "children": [{"name": "1", "children": [{"name": "1a"}]}, {"name": "2"}]}
     assert rows.app_markdown("mind-map", "T", tree).endswith("- R\n  - 1\n    - 1a\n  - 2\n")
 
@@ -265,3 +269,22 @@ def test_parse_discovery_books_and_choices():
     choices = rows.parse_choices([[[[[1, "Deep Dive", "d"]]], [[]], [[]], [[["Doc", "d", "p"]]]]])
     assert choices["audio"] == [{"code": 1, "title": "Deep Dive", "description": "d"}]
     assert choices["report"][0]["prompt"] == "p"
+
+
+def test_comics_and_sites():
+    comic = pad({**dict(enumerate(artifact(12))),
+                 38: [["p", "en", 6, None, None, None, 0, 3], "T", [], "https://a.test/pdf"]}, 40)
+    parsed = rows.parse_artifact(comic)
+    assert (parsed["kind"], parsed["length"], parsed["prompt"]) == ("comic", "long", "p")
+    assert rows.artifact_links(comic) == {"pdf": "https://a.test/pdf"}
+    page = ["index.html", "text/html", None, None, "PGgxPmhpPC9oMT4=", [1, "p", "en"]]
+    site = pad({**dict(enumerate(artifact(10))), 24: page}, 25)
+    assert rows.parse_artifact(site)["kind"] == "site"
+    assert rows.site_html(site) == "<h1>hi</h1>"
+    page[:5] = ["a.docx", "application/msword", "https://a.test/x", None, None]
+    assert rows.parse_artifact(site)["kind"] == "file" and rows.site_html(site) is None
+
+
+def test_an_immersive_audio_remembers_its_format():
+    audio = artifact(1, 4, s6=[None, [None, None, None, [], "en", None, 6, None, 5]])
+    assert rows.parse_artifact(audio)["format"] == "immersive"

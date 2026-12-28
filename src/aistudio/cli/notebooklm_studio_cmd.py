@@ -80,11 +80,13 @@ def _maker(kind: str, about: str, timeout: int, *options: Callable[[Any], Any]) 
     def command(state: CliState, notebook: str, prompt: str | None, text_file: Path | None,
                 sources: tuple[str, ...], language: str | None, max_quota: float | None,
                 wait: bool, timeout: int, output: Path | None, json_output: bool,
-                save_as: str | None = None, **chosen: Any) -> None:
+                later: bool, save_as: str | None = None, **chosen: Any) -> None:
         if text_file is not None:
             prompt = read_text(prompt, text_file, arg="PROMPT", option="--file")
+        if later and wait:
+            wait = False  # NotebookLM decides when it runs
         if (output or save_as) and not wait:
-            raise ValidationError("-o and --save-as need --wait")
+            raise ValidationError("-o and --save-as need --wait (and no --later)")
         if save_as and not output:
             raise ValidationError("--save-as goes with -o")
         product = studio.Product(kind, prompt, language,
@@ -96,7 +98,7 @@ def _maker(kind: str, about: str, timeout: int, *options: Callable[[Any], Any]) 
                              + ("; waiting for NotebookLM…" if wait else ""), markup=False)
 
         emit(run(state, lambda c: studio.generate(
-            c, notebook, product, sources=sources, max_quota=max_quota,
+            c, notebook, product, sources=sources, max_quota=max_quota, later=later,
             wait_s=float(timeout) if wait else None, output=output, fmt=save_as,
             on_start=started)), json_output=json_output, render=_render_run)
 
@@ -108,6 +110,9 @@ def _maker(kind: str, about: str, timeout: int, *options: Callable[[Any], Any]) 
     wrapped = click.option("-o", "--output", type=click.Path(path_type=Path),
                            help="Save the finished file here (a file or a folder).")(wrapped)
     wrapped = max_quota_option(_wait(timeout)(wrapped))
+    wrapped = click.option("--later", is_flag=True,
+                           help="NotebookLM's \"Generate later\": it runs when there is room; do "
+                                "not wait for it.")(wrapped)
     wrapped = click.option("--language", metavar="CODE",
                            help="Its language, e.g. en or vi (default: the account's).")(wrapped)
     wrapped = source_option(text_file_option(wrapped))
@@ -122,7 +127,9 @@ _difficulty = _choice("--difficulty", studio.DIFFICULTIES, "How hard (default me
 
 _maker("audio", "Make an audio overview; PROMPT says what to focus on.", 1800,
        _choice("--format", studio.AUDIO_FORMATS, "Kind of show (default deep-dive)."),
-       _choice("--length", studio.AUDIO_LENGTHS, "How long it is."))
+       _choice("--length", studio.AUDIO_LENGTHS, "How long it is."),
+       click.option("--minutes", type=click.Choice(studio.IMMERSIVE_MINUTES),
+                    help="Length of an immersive audio (default 5)."))
 _maker("video", "Make a video overview; a cinematic one costs far more quota.", 3600,
        _choice("--format", studio.VIDEO_FORMATS, "Kind of video (default explainer)."),
        _choice("--style", studio.VIDEO_STYLES, "Look of the pictures (default auto)."),
@@ -137,7 +144,11 @@ _maker("infographic", "Make an infographic (PNG).", 1200,
 _maker("report", "Make a written report (Markdown); PROMPT adds instructions.", 900,
        click.option("--format", type=click.Choice([*studio.REPORTS, "custom"]),
                     help="Kind of report (default briefing); custom follows only PROMPT."))
-_maker("data-table", "Make a table from the sources; PROMPT says which columns.", 900)
+_maker("comic", "Make a comic (PDF); the longer it is, the more quota it costs.", 1800,
+       _choice("--style", studio.COMIC_STYLES, "Look."),
+       _choice("--format", studio.COMIC_FORMATS, "Shape (default landscape)."),
+       _choice("--length", studio.COMIC_LENGTHS, "How long it is (default medium)."))
+_maker("site", "Make a small web page from the sources (HTML).", 1200)
 _maker("quiz", "Make a quiz.", 900, _quantity, _difficulty,
        click.option("--type", "question_types", multiple=True,
                     type=click.Choice(list(studio.QUESTION_TYPES)),
@@ -165,7 +176,7 @@ def product_list(state: CliState, notebook: str, kind: str | None, json_output: 
         return listed("products", await studio.list_products(c, nb, kind), notebook=nb)
 
     emit(run(state, work), json_output=json_output,
-         render=table("products", "id", "title", "kind", "status", "created_at"))
+         render=table("products", "id", "title", "kind", "status"))
 
 
 @product.command("get")
@@ -401,7 +412,7 @@ def research_list(state: CliState, notebook: str, json_output: bool) -> None:
         item["found"] = len(item.pop("sources"))
         item.pop("summary")
     emit({**data, "count": len(data["research"])}, json_output=json_output,
-         render=table("research", "id", "query", "mode", "status", "found", "created_at"))
+         render=table("research", "id", "query", "mode", "status", "found"))
 
 
 @research.command("get")

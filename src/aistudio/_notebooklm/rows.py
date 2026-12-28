@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import base64
 import html
 import json
 import re
@@ -23,11 +24,12 @@ SOURCE_STATUS = {1: "processing", 2: "ready", 3: "error", 5: "preparing"}
 ARTIFACT_STATUS = {1: "pending", 2: "in_progress", 3: "completed", 4: "failed", 5: "suggested",
                    6: "pending_review", 7: "scheduled"}
 ARTIFACT_KINDS = {1: "audio", 2: "report", 3: "video", 5: "mind-map", 7: "infographic",
-                  8: "slide-deck", 9: "data-table", 10: "file"}
+                  8: "slide-deck", 9: "data-table", 10: "file", 11: "interactive-report",
+                  12: "comic"}
 _APP_KINDS = {1: "flashcards", 2: "quiz", 4: "mind-map"}  # kind 4 holds three page apps
 VIDEO_LOOKS = {1: "explainer", 2: "brief", 3: "cinematic", 4: "short"}
 _PROMPT_AT = {1: (6, 1, 0), 2: (7, 1, 5), 3: (8, 2, 2), 4: (9, 1, 2), 7: (14, 0, 0),
-              8: (16, 0, 0), 9: (18, 1, 0)}
+              8: (16, 0, 0), 9: (18, 1, 0), 10: (24, 5, 1), 12: (38, 0, 0)}
 CHAT_GOALS = {1: "default", 2: "custom", 3: "learning-guide"}
 CHAT_LENGTHS = {1: "default", 4: "longer", 5: "shorter"}
 # NotebookLM's own action codes; codes it added since are shown by number.
@@ -36,6 +38,8 @@ ACTIONS = {
     6: "slide-deck", 7: "report", 8: "data-table", 9: "flashcards", 10: "quiz", 11: "mind-map",
     12: "canvas", 13: "revise-slide", 14: "edit-flashcards", 15: "deep-research",
     17: "fast-research", 18: "ask", 21: "source-guide", 22: "suggestions",
+    # Matched to the estimate the page shows for the same options (2026-12-28).
+    25: "site", 26: "comic-one-page", 27: "comic", 28: "comic-long", 30: "audio-immersive",
 }
 WINDOWS = {1: "five_hour", 2: "weekly"}
 RESEARCH_STATUS = {1: "in_progress", 2: "completed", 3: "no_results", 4: "cancelled",
@@ -148,7 +152,10 @@ def parse_quota(payload: Any) -> dict[str, Any]:
     for row in sorted(list_at(payload, 1), key=lambda r: int_at(r, 4) or 0):
         code = int_at(row, 4)
         name = WINDOWS.get(code or 0, f"window_{code}")
-        windows[name] = {"used_percent": _percent(row, 6), "remaining_percent": _percent(row, 7),
+        used, left = _percent(row, 6), _percent(row, 7)
+        if used is None and left is not None:  # nothing used yet: the server leaves it out
+            used = round(100 - left, 3)
+        windows[name] = {"used_percent": used, "remaining_percent": left,
                          "resets_at": time_at(row, 5)}
     actions = []
     for row in list_at(payload, 3):
@@ -285,10 +292,12 @@ def _citations(answer: Any) -> list[dict[str, Any]]:
     refs = []
     for number, cite in enumerate(list_at(answer, 4, 3), start=1):
         detail = opt_index(cite, 1)
+        # [5] starts with [[source id], passage id]; [4] holds the passage, a block per paragraph.
         source_ids = strings(opt_index(detail, 5))
-        passage = "".join(s for s in strings(opt_index(detail, 4)) if s)
-        refs.append({"number": number, "source_id": source_ids[-1] if source_ids else None,
-                     "text": passage})
+        paragraphs = ("".join(strings(block)) for group in list_at(detail, 4)
+                      for block in (group if isinstance(group, list) else []))
+        refs.append({"number": number, "source_id": source_ids[0] if source_ids else None,
+                     "text": "\n".join(p for p in paragraphs if p)})
     return refs
 
 
@@ -396,6 +405,8 @@ def artifact_kind(row: Any) -> str:
     code = int_at(row, 2) or 0
     if code == 4:
         return _APP_KINDS.get(int_at(row, 9, 1, 0) or 0, "app")
+    if code == 10 and "html" in (text_at(row, 24, 1) or text_at(row, 24, 0) or "html"):
+        return "site"  # a site is an HTML file; one still being made has no file yet
     return ARTIFACT_KINDS.get(code, f"code {code}")
 
 
@@ -425,6 +436,10 @@ def artifact_links(row: Any) -> dict[str, str]:
     elif kind == "slide-deck":
         links["pdf"] = _link(opt_index(row, 16, 3))
         links["pptx"] = _link(opt_index(row, 16, 4))
+    elif kind == "site":
+        links["html"] = _link(opt_index(row, 24, 2))
+    elif kind == "comic":
+        links["pdf"] = _link(opt_index(row, 38, 3))
     return {fmt: link for fmt, link in links.items() if link}
 
 
@@ -433,19 +448,31 @@ def _seconds(value: Any) -> float | None:
     return None if seconds is None else round(seconds + (int_at(value, 1) or 0) / 1e9, 1)
 
 
+def _make_options(row: Any, kind: str) -> dict[str, str | None]:
+    """The format and length a product was made with, where they change its price."""
+    if kind == "video":
+        return {"format": VIDEO_LOOKS.get(int_at(row, 8, 2, 4) or 0), "length": None}
+    if kind == "audio":
+        return {"format": "immersive" if int_at(row, 6, 1, 6) == 6 else None, "length": None}
+    if kind == "comic":
+        return {"format": None, "length": {1: "one-page", 3: "long"}.get(int_at(row, 38, 0, 7)
+                                                                         or 0)}
+    return {"format": None, "length": None}
+
+
 def parse_artifact(row: Any) -> dict[str, Any]:
     artifact_id = text_at(row, 0)
     if artifact_id is None:
         raise SchemaDriftError(Rpc.LIST_ARTIFACTS.value, (0,), "product id")
     kind, code = artifact_kind(row), int_at(row, 2) or 0
     status = ARTIFACT_STATUS.get(int_at(row, 4) or 0, "unknown")
-    if status == "completed" and kind in ("audio", "video", "infographic", "slide-deck") \
+    if status == "completed" and kind in ("audio", "video", "infographic", "slide-deck", "comic") \
             and not artifact_links(row):
         status = "in_progress"  # marked done before its file can be downloaded
     length = opt_index(row, 6, 6) if kind == "audio" else opt_index(row, 8, 5)
     return {
         "id": artifact_id, "title": text_at(row, 1) or "", "kind": kind, "status": status,
-        "format": VIDEO_LOOKS.get(int_at(row, 8, 2, 4) or 0) if kind == "video" else None,
+        **_make_options(row, kind),
         "prompt": text_at(row, *_PROMPT_AT[code]) if code in _PROMPT_AT else None,
         "seconds": _seconds(length) if kind in ("audio", "video") else None,
         "source_ids": [i for i in (_source_id(opt_index(s, 0)) for s in list_at(row, 3)) if i],
@@ -488,6 +515,18 @@ def app_data(payload: Any) -> tuple[str, Any]:
         raise SchemaDriftError(Rpc.GET_ARTIFACT_HTML.value, (0, 9, 3), "product JSON") from exc
 
 
+def site_html(row: Any) -> str | None:
+    """A site's page, when the reply carries it: as text or as base64."""
+    text = text_at(row, 24, 3)
+    if text and "<" in text:
+        return text
+    raw = text_at(row, 24, 4)
+    try:
+        return base64.b64decode(raw).decode("utf-8") if raw else None
+    except ValueError:
+        return None
+
+
 def report_markdown(row: Any) -> str | None:
     return text_at(row, 7) or text_at(row, 7, 0)
 
@@ -498,6 +537,16 @@ def table_rows(row: Any) -> list[list[str]]:
     if not isinstance(rows, list):
         raise SchemaDriftError(Rpc.LIST_ARTIFACTS.value, (18, 0, 0, 0, 0, 4, 2), "table rows")
     return [["".join(strings(cell)) for cell in list_at(r, 2)] for r in rows if list_at(r, 2)]
+
+
+def _side(value: Any) -> str:
+    """A flashcard's side: plain text, or (since December 2026) a list of content blocks."""
+    if isinstance(value, str):
+        return value
+    blocks = value.get("flashcardContentBlock") if isinstance(value, dict) else None
+    parts = [b.get("content") if b.get("type") == "text" else f"[{b.get('type', 'block')}]"
+             for b in blocks or [] if isinstance(b, dict)]
+    return "\n".join(p for p in parts if isinstance(p, str))
 
 
 def app_markdown(kind: str, title: str, data: Any) -> str:
@@ -511,8 +560,8 @@ def app_markdown(kind: str, title: str, data: Any) -> str:
             lines += ["", f"**Hint:** {q['hint']}", ""] if q.get("hint") else [""]
     elif kind == "flashcards":
         for n, card in enumerate(data.get("flashcards", []), start=1):
-            lines += [f"## Card {n}", "", f"**Q:** {card.get('f', '')}", "",
-                      f"**A:** {card.get('b', '')}", ""]
+            lines += [f"## Card {n}", "", f"**Q:** {_side(card.get('f'))}", "",
+                      f"**A:** {_side(card.get('b'))}", ""]
     else:
         stack = [(data, 0)]
         while stack:

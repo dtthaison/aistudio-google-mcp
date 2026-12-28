@@ -57,6 +57,9 @@ def _show(value: Any) -> str:
     return str(value)
 
 
+_LONG = {"title", "query", "name", "source_ids", "notebook_ids"}  # columns that wrap
+
+
 def table(key: str, *columns: str) -> Callable[[Data], None]:
     """A renderer for ``data[key]``, a list of dicts."""
     def render(data: Data) -> None:
@@ -65,7 +68,8 @@ def table(key: str, *columns: str) -> Callable[[Data], None]:
             return
         out = Table()
         for column in columns:
-            out.add_column(column.replace("_", " "), no_wrap=column == "id")
+            out.add_column(column.replace("_", " "), no_wrap=column not in _LONG, overflow="fold",
+                           min_width=12 if column in _LONG else None)
         for item in data[key]:
             out.add_row(*cells(*(_show(item.get(c)) for c in columns)))
         stdout.print(out)
@@ -127,7 +131,7 @@ def list_cmd(state: CliState, search: str | None, json_output: bool) -> None:
     if search:
         items = [i for i in items if search.casefold() in i["title"].casefold()]
     emit(listed("notebooks", items), json_output=json_output,
-         render=table("notebooks", "id", "title", "sources_count", "role", "created_at"))
+         render=table("notebooks", "id", "title", "sources_count", "role"))
 
 
 @notebooklm.command("get")
@@ -350,7 +354,7 @@ def source_list(state: CliState, notebook: str, json_output: bool) -> None:
         return listed("sources", await app.list_sources(c, nb), notebook=nb)
 
     emit(run(state, work), json_output=json_output,
-         render=table("sources", "id", "title", "type", "status", "url"))
+         render=table("sources", "id", "title", "type", "status"))
 
 
 @source.command("add")

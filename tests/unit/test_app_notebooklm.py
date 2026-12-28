@@ -412,12 +412,17 @@ def test_create_params_of_every_kind():
     assert config("audio", 6, format="debate", length="long") == (
         1, [None, ["P", 3, None, one, "en", None, 4]])
     assert config("video", 8) == (3, [None, None, [one, "en", "P", None, 1, 1]])
-    assert config("video", 8, format="cinematic")[1][2] == [one, "en", "P", None, 3]
+    assert config("video", 8, format="cinematic")[1][2] == [one, None, "P", None, 3]
     assert config("video", 8, style="custom", style_prompt="ink")[1][2][5:] == [None, "ink"]
     assert config("infographic", 14, orientation="square", style="clay") == (
         7, [["P", "en", None, 3, 2, 8]])
-    assert config("slide-deck", 16, format="presenter") == (8, [["P", "en", 2, 1]])
-    assert config("data-table", 18) == (9, [None, ["P", "en"]])
+    assert config("slide-deck", 16, format="presenter") == (8, [["P", "en", 2, 3]])
+    assert config("site", 24) == (10, [*[None] * 5, [1, "P", "en"]])
+    assert config("comic", 38) == (12, [["P", "en", 6, None, None, None, 0, 2]])
+    assert config("comic", 38, style="kawaii", format="portrait", length="one-page")[1] == [
+        ["P", "en", 2, None, None, None, 1, 1]]
+    assert config("audio", 6, format="immersive", minutes="10")[1] == [
+        None, ["P", None, None, one, "en", None, 6, None, 10]]
     assert config("mind-map", 9) == (4, [None, [4, None, "P"]])
     assert config("mind-map", 9, prompt=None) == (4, [None, [4]])
     assert config("quiz", 9) == (4, [None, [2, None, "P", "en", None, None, None, [2, 2]]])
@@ -436,7 +441,8 @@ def test_create_params_of_every_kind():
     studio.Product("video", options={"style": "custom"}),
     studio.Product("video", options={"style_prompt": "ink"}),
     studio.Product("report", options={"format": "custom"}),
-    studio.Product("data-table"),
+    studio.Product("audio", options={"minutes": "5"}),
+    studio.Product("audio", options={"format": "immersive", "length": "long"}),
 ])
 async def test_options_that_do_not_fit_are_refused_before_anything_is_sent(product):
     c = FakeClient()
@@ -456,6 +462,8 @@ async def test_over_budget_unknown_price_and_no_quota_start_nothing():
     c = FakeClient()
     for product, budget, error in ((studio.Product("audio"), 5, OverBudgetError),
                                    (studio.Product("infographic"), 100, OverBudgetError),
+                                   (studio.Product("audio", options={"format": "immersive"}),
+                                    100, OverBudgetError),
                                    (studio.Product("quiz"), 100, QuotaExceededError)):
         with pytest.raises(error):
             await studio.generate(c, NB, product, max_quota=budget)

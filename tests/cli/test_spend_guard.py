@@ -54,7 +54,7 @@ def test_every_command_that_uses_notebooklm_quota_has_a_budget_option():
     names = {path for path, command in commands(cli)
              if any("--max-quota" in p.opts for p in command.params)}
     makers = {path for path, _ in commands(cli) if path.startswith("aistudio notebooklm make ")}
-    assert len(makers) == 9
+    assert len(makers) == 10
     assert names == makers | {f"aistudio notebooklm {c}" for c in (
         "product retry", "product revise-slide", "research start")}
 
