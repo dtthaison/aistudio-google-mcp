@@ -11,7 +11,7 @@ from click.testing import CliRunner
 
 from aistudio.cli.main import cli
 
-BUDGET_OPTIONS = {"--max-credits", "--max-cost"}
+BUDGET_OPTIONS = {"--max-credits", "--max-cost", "--max-quota"}
 NO_DEFAULT = getattr(click.core, "UNSET", None)  # click 8.3 marks "no default" with UNSET
 
 
@@ -48,6 +48,15 @@ def test_the_paid_commands_have_a_budget_option():
     assert {"aistudio flow video", "aistudio flow image", "aistudio flow image-edit",
             "aistudio flow download", "aistudio flow extend", "aistudio flow edit",
             "aistudio flow storyboard"} <= names
+
+
+def test_every_command_that_uses_notebooklm_quota_has_a_budget_option():
+    names = {path for path, command in commands(cli)
+             if any("--max-quota" in p.opts for p in command.params)}
+    makers = {path for path, _ in commands(cli) if path.startswith("aistudio notebooklm make ")}
+    assert len(makers) == 10
+    assert names == makers | {f"aistudio notebooklm {c}" for c in (
+        "product retry", "product revise-slide", "research start")}
 
 
 def test_upscale_options_have_no_default_and_pair_with_a_budget_option():
