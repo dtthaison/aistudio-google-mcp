@@ -101,7 +101,7 @@ tracks your working copy. `uv tool uninstall aistudio-py` removes it; your sessi
 | Accounts | `login`, `auth check/logout`, `profile create/list/switch/delete` | free |
 | Gemini app | `gemini chat/models/chats/get` (chat with gemini.google.com) | no credits; your Gemini app daily limits |
 | NotebookLM | `notebooklm list/get/create/ask/usage`, `notebooklm source/note/label/collection/share ...`, `notebooklm product list/download` | free (`ask` and fast research use a sliver of your NotebookLM quota) |
-| NotebookLM | `notebooklm make KIND` (audio, video, slides, comic, site, quiz, report, …), `product approve/revise/retry`, `research start --deep` | NotebookLM quota, only with `--max-quota PERCENT` |
+| NotebookLM | `notebooklm make KIND` (audio, video, slides, comic, site, quiz, report, …), `product approve/revise/revise-slide/retry`, `research start --deep` | NotebookLM quota, only with `--max-quota PERCENT` |
 | Google Colab | `colab ...` (Google's Colab CLI, one account per profile) | free; `new` and `run` start a VM that uses compute units, only with `--allow-spend` |
 
 ```sh
@@ -456,8 +456,9 @@ takes no extra ingredients (not measured). New characters have no voice: set one
   either for you: without the flag the command stops before anything is generated. Pass it only
   when it's true, or answer AI Studio's notice once yourself with `--visible`.
 - **NotebookLM quota.** A percentage of a 5-hour and a weekly window. `notebooklm make`, `product
-  retry`, `product approve`, `product revise` and `research start --deep` start only with `--max-quota PERCENT`,
-  and are refused when NotebookLM's estimate is higher or missing. Not part of the spend log.
+  retry`, `product approve`, `product revise`, `product revise-slide` and `research start --deep`
+  start only with `--max-quota PERCENT`, and are refused when NotebookLM's estimate is higher or
+  missing. Not part of the spend log.
 - A run that times out may still finish, and be charged, on Google's side. Check AI Studio or
   Flow before you run it again.
 - **The spend log.** Every run that spent, or may have spent, is added to a local file

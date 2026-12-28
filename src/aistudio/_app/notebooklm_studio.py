@@ -322,12 +322,13 @@ async def generate(c: NotebookClient, ref: str, product: Product, *, sources: tu
 async def _follow(c: NotebookClient, nb: str, result: dict[str, Any], *, wait_s: float | None,
                   output: Path | None, fmt: str | None,
                   on_start: Callable[[dict[str, Any]], None] | None, sleep: Sleep,
-                  clock: Callable[[], float]) -> dict[str, Any]:
+                  clock: Callable[[], float], draft_ends: bool = True) -> dict[str, Any]:
     if on_start is not None:
         on_start(result)
     if wait_s is None:
         return result
-    done = await wait_product(c, nb, result["id"], timeout_s=wait_s, sleep=sleep, clock=clock)
+    done = await wait_product(c, nb, result["id"], timeout_s=wait_s, draft_ends=draft_ends,
+                              sleep=sleep, clock=clock)
     result = {**result, **done}
     if output is not None:
         result["file"] = (await download(c, nb, result["id"], output=output, fmt=fmt))["file"]
@@ -335,6 +336,7 @@ async def _follow(c: NotebookClient, nb: str, result: dict[str, Any], *, wait_s:
 
 
 async def wait_product(c: NotebookClient, nb: str, product: str, *, timeout_s: float,
+                       draft_ends: bool = True,
                        sleep: Sleep = asyncio.sleep, clock: Callable[[], float] = time.monotonic,
                        ) -> dict[str, Any]:
     deadline = clock() + timeout_s
@@ -349,7 +351,8 @@ async def wait_product(c: NotebookClient, nb: str, product: str, *, timeout_s: f
             raise
         item = next((a for a in items if a["id"] == product), None)
         missing = missing + 1 if item is None else 0
-        if item is not None and item["status"] in ("completed", "pending_review"):
+        if item is not None and (item["status"] == "completed" or (
+                draft_ends and item["status"] == "pending_review")):
             return item
         if item is not None and item["status"] == "failed":
             raise GenerationFailedError(
@@ -451,7 +454,7 @@ async def approve_draft(c: NotebookClient, ref: str, product: str, *, change: st
     started = rows.started_artifact([reply], Rpc.UPDATE_DRAFT)
     result = {"notebook": nb, "kind": item["kind"], **started, "quota": price.to_dict()}
     return await _follow(c, nb, result, wait_s=wait_s, output=None, fmt=None, on_start=None,
-                         sleep=sleep, clock=clock)
+                         sleep=sleep, clock=clock, draft_ends=False)
 
 
 @dataclass(frozen=True)
@@ -474,7 +477,8 @@ def revision_params(revision: Revision, count: int) -> list[Any]:
     page is -1 and a page left out is deleted."""
     named = [n for n, _ in (*revision.changes, *revision.adds)] + [*revision.deletes,
                                                                    *revision.order]
-    if any(n > count for n in named) or any(n < 1 for n, _ in revision.changes):
+    if any(n > count for n in named) or any(n < 0 for n, _ in revision.adds) or any(
+            n < 1 for n in (*revision.deletes, *(n for n, _ in revision.changes))):
         raise ValidationError(f"it has pages 1 to {count}")
     if any(not text.strip() for _, text in (*revision.changes, *revision.adds)):
         raise ValidationError("say what each changed or new page should show")

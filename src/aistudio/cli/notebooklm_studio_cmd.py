@@ -244,7 +244,8 @@ def product_wait(state: CliState, notebook: str, product_ref: str, timeout: int,
 @click.option("--kind", type=click.Choice(studio.KINDS), help="With --all: only this kind.")
 @click.option("--format", "fmt", type=click.Choice(sorted({f for v in studio.FORMATS.values()
                                                            for f in v})),
-              help="pptx for a deck, md or html for a quiz, cards or mind map, json for a table.")
+              help="pptx for a deck, md for the words of a deck or comic, md or html for a quiz, "
+                   "cards or mind map, json for a table.")
 @click.option("-o", "--output", type=click.Path(path_type=Path),
               help="A file, or a folder (always a folder with --all).")
 @click.option("--overwrite", is_flag=True, help="Replace a file that exists.")
@@ -379,7 +380,7 @@ def product_revise(state: CliState, notebook: str, product_ref: str,
 def product_revise_slide(state: CliState, notebook: str, product_ref: str, slide: int,
                          prompt: str, max_quota: float | None, wait: bool, timeout: int,
                          json_output: bool) -> None:
-    """Change one SLIDE of a deck, counted from 1; short for "revise --change SLIDE PROMPT"."""
+    """Change one SLIDE, counted from 1: short for "revise --change SLIDE PROMPT" (uses quota)."""
     revision = studio.Revision(changes=((slide, prompt),))
     emit(run(state, lambda c: studio.revise_pages(c, notebook, product_ref, revision,
                                                   max_quota=max_quota,

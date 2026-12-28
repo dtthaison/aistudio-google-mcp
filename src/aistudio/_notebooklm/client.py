@@ -98,32 +98,52 @@ class NotebookClient:
         host = response.url.host.lower()
         if host not in _APP_HOSTS:
             if host == "accounts.google.com":
-                raise AuthError("Google asked to sign in again for NotebookLM", hint=_LOGIN_HINT)
+                raise wire.SignedOutError("Google asked to sign in again for NotebookLM",
+                                          hint=_LOGIN_HINT)
             raise AuthError(f"NotebookLM sent this account to {host} instead of the app",
                             hint=f"open {wire.BASE_URL} in this account's browser to see why")
         if response.status_code >= 400:
             raise wire.http_error("page", response.status_code)
         token = wire.page_field(response.text, "SNlM0e")
         if token is None:
-            raise AuthError("NotebookLM opened signed out for this account", hint=_LOGIN_HINT)
+            raise wire.SignedOutError("NotebookLM opened signed out for this account",
+                                      hint=_LOGIN_HINT)
         self._token = token
         self._sid = wire.page_field(response.text, "FdrFJe") or ""
         self._build = wire.page_field(response.text, "cfb2h") or ""
         return token
 
-    async def _sign_in_again(self, stage: int) -> bool:
-        """Google changes a session's cookies while a long wait runs. Read the page again, then
-        (stage 2) with the cookies saved on disk, which a browser may have renewed."""
-        if stage > 2 or (stage == 2 and self._reload is None):
-            return False
-        if stage == 2 and self._reload is not None:
-            self._session = self._reload()
-            self._http.cookies = _jar(self._session)
+    async def _sign_in_again(self, stage: int) -> int | None:
+        """Google changes a session's cookies while a long wait runs. Read the page again (stage
+        1), then with the cookies saved on disk, which a browser may have renewed (stage 2).
+        Returns the stage that worked, or None when there is nothing left to try."""
+        while stage < 2:
+            stage += 1
+            if stage == 2:
+                if self._reload is None:
+                    break
+                self._session = self._reload()
+                self._http.cookies = _jar(self._session)
+            try:
+                await self._open()
+            except wire.SignedOutError:
+                continue
+            return stage
+        return None
+
+    async def _ready(self) -> int:
+        """Open the page before a change, so that a failure here is not a lost reply. Returns the
+        stage of ``_sign_in_again`` it took."""
+        if self._token is not None:
+            return 0
         try:
             await self._open()
-        except AuthError:
-            return await self._sign_in_again(stage + 1)
-        return True
+        except wire.SignedOutError:
+            stage = await self._sign_in_again(1)
+            if stage is None:
+                raise
+            return stage
+        return 0
 
     def _query(self, **extra: str) -> str:
         params = {**extra, "hl": "en", "rt": "c"}
@@ -161,9 +181,8 @@ class NotebookClient:
         made, so it is never sent twice."""
         path = f"/notebook/{notebook}" if notebook else "/"
         what = rpc.name.lower().replace("_", " ")
-        if not retry and self._token is None:
-            await self._open()  # a failure here is not a lost reply: nothing was sent
-        attempt = stage = 0
+        stage: int | None = 0 if retry else await self._ready()
+        attempt = 0
         while True:
             attempt += 1
             try:
@@ -172,9 +191,9 @@ class NotebookClient:
                     f"{self._query(rpcids=rpc.value, **{'source-path': path})}",
                     lambda token: wire.batch_body(rpc, params, token), timeout)
                 return wire.unwrap(rpc, text)
-            except AuthError:
-                stage += 1  # refused, so nothing was done and it is safe to send it again
-                if not await self._sign_in_again(stage):
+            except wire.SignedOutError:  # nothing was done, so it is safe to send it again
+                stage = await self._sign_in_again(stage or 0)
+                if stage is None:
                     raise
             except SchemaDriftError as exc:
                 if not retry:
@@ -190,8 +209,7 @@ class NotebookClient:
     async def chat(self, params: list[Any]) -> str:
         """The whole streamed reply to one question."""
         self._reqid += 100000
-        if self._token is None:
-            await self._open()
+        await self._ready()
         try:
             return await self._post(
                 "chat", lambda: f"{wire.CHAT_URL}?{self._query(_reqid=str(self._reqid))}",

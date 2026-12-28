@@ -194,3 +194,34 @@ def test_download_needs_a_product_or_all(invoke):
     for argv in ((), ("x", "--all"), ("--all", "--format", "md"), ("x", "--kind", "quiz")):
         result = invoke("product", "download", NB, *argv, "--json")
         assert json.loads(result.stdout)["code"] == "VALIDATION_ERROR", argv
+
+
+def test_the_newer_options_reach_the_use_cases(invoke, monkeypatch):
+    made = fake(monkeypatch, studio, "generate", {"id": "a1", "status": "pending"})
+    assert invoke("make", "audio", "Bees", "hi", "--format", "immersive", "--show", "field_tape",
+                  "--voice", "low", "--voice", "high", "--soundscape", "rain",
+                  "--json").exit_code == 0
+    assert made[0][0][1].options == {"format": "immersive", "show": "field_tape",
+                                     "voices": ("low", "high"), "soundscape": "rain"}
+    assert invoke("make", "slide-deck", "Bees", "--review", "--json").exit_code == 0
+    assert made[1][1]["review"] is True and made[0][1]["review"] is False
+    assert invoke("make", "slide-deck", "Bees", "--review", "-o", "x.pdf").exit_code == 1
+    assert invoke("make", "audio", "Bees", "--show", "Two Words").exit_code == 2
+
+    approved = fake(monkeypatch, studio, "approve_draft", {"id": "a1"})
+    assert invoke("product", "approve", "Bees", "a1", "--change", "x", "--no-wait",
+                  "--json").exit_code == 0
+    assert approved[0][1] == {"change": "x", "max_quota": None, "wait_s": None}
+
+    revised = fake(monkeypatch, studio, "revise_pages", {"id": "a2"})
+    assert invoke("product", "revise", "Bees", "a1", "--change", "2", "big", "--add", "0", "new",
+                  "--delete", "3", "--order", "2,1", "--max-quota", "2", "--json").exit_code == 0
+    assert revised[0][0][2] == studio.Revision(((2, "big"),), ((0, "new"),), (3,), (2, 1))
+    assert invoke("product", "revise", "Bees", "a1", "--order", "a,b").exit_code == 2
+    assert invoke("product", "revise-slide", "Bees", "a1", "2", "big", "--json").exit_code == 0
+    assert revised[1][0][2] == studio.Revision(((2, "big"),))
+
+    ideas = fake(monkeypatch, app, "suggest_for", {"id": NB, "ideas": []})
+    assert invoke("suggest", "Bees", "--for", "quiz", "--language", "vi", "--json").exit_code == 0
+    assert ideas[0][0][1] == "quiz" and ideas[0][1]["language"] == "vi"
+    assert invoke("suggest", "Bees", "--language", "vi").exit_code == 1

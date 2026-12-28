@@ -6,6 +6,7 @@ import pytest
 
 from aistudio._app import notebooklm as app
 from aistudio._app import notebooklm_studio as studio
+from aistudio._notebooklm import rows
 from aistudio._notebooklm.wire import Rpc
 from aistudio.exceptions import (
     AuthError,
@@ -657,7 +658,8 @@ def test_revision_params(revision, sent):
 
 @pytest.mark.parametrize("revision", [
     studio.Revision(), studio.Revision(((4, "x"),)), studio.Revision(((0, "x"),)),
-    studio.Revision(((1, " "),)), studio.Revision(((1, "a"), (1, "b"))),
+    studio.Revision(((1, " "),)), studio.Revision(adds=((-1, "x"),)),
+    studio.Revision(((1, "x"),), deletes=(0,)), studio.Revision(((1, "a"), (1, "b"))),
     studio.Revision(((1, "a"),), deletes=(1,)), studio.Revision(adds=((1, "a"),), deletes=(1,)),
     studio.Revision(deletes=(1, 2, 3)), studio.Revision(order=(1, 2)),
     studio.Revision(order=(1, 2, 3)), studio.Revision(order=(1, 1, 2)),
@@ -683,9 +685,40 @@ async def test_a_draft_is_shown_and_approved_once():
     await studio.approve_draft(c, NB, ART, change="add radio", max_quota=7)
     assert c.params("UPDATE_DRAFT") == [[studio.CREATE_OPTIONS, ART],
                                         [studio.CREATE_OPTIONS, ART, None, [["add radio"]]]]
+    deck = artifact(3, code=8)
+    deck[16] = [0, 0, PAGES, "https://a.test/pdf"]
+    c.replies["LIST_ARTIFACTS"] = Turns([[draft]], [[draft]], [[deck]])  # a list that lags
+    finished = await studio.approve_draft(c, NB, ART, max_quota=7, wait_s=600, sleep=no_sleep,
+                                          clock=Clock())
+    assert finished["status"] == "completed"
     done = FakeClient(LIST_ARTIFACTS=[[artifact(code=2)]])
     with pytest.raises(ValidationError, match="no draft"):
         await studio.approve_draft(done, NB, ART, max_quota=7)
+
+
+async def test_a_comic_is_revised_at_its_own_price():
+    comic = [*artifact(3, code=12), *[None] * 20]
+    comic[38] = [["P", "en", 6, None, None, None, 0, 1], "T", PAGES, "https://a.test/pdf"]
+    c = FakeClient(LIST_ARTIFACTS=[[comic]], REVISE_SLIDE=[artifact(1, 12, NEW)], LIST_QUOTA=[
+        None, QUOTA[1], None, [[29, True, 6, 2, None, 0.6]]])
+    quote = await studio.revise_pages(c, NB, ART, studio.Revision(deletes=(1,)), max_quota=None)
+    assert quote["quota"]["action"] == "revise-comic" and changes(c) == []
+    assert quote["quota"]["estimated_percent"] == 0.6
+    new = await studio.revise_pages(c, NB, ART, studio.Revision(order=(3, 2, 1)), max_quota=1)
+    assert new["kind"] == "comic" and new["revised_from"] == ART
+    assert c.params("REVISE_SLIDE")[0][2] == [None, None, [2, 1, 0]]
+
+
+def test_report_blocks_of_an_unknown_shape_keep_their_words():
+    def text(*blocks):
+        return rows.interactive_markdown([*[None] * 34, [[[list(blocks)]]]], {})
+
+    assert text([0, 9, [[], [None, 5], "Section"]]) == "## Section\n"
+    assert text([0, 9, [[[0, 1, [None]]], None, None, None, "kept"]]) == "kept\n"
+    assert text([0, 9, [[[0, 1, ["plain"]]], None, None, []]]) == "plain\n"
+    assert text([0, 9, [[[0, 1, ["b"]]], None, None, [None, None, 0, {"x": 1}, {"101": "2."}]]]
+                ) == "2. b\n"
+    assert text([0, 9, [[], None, None, [None, None, 0, {"102": 1}]]]) is None
 
 
 def text_block(*spans, level=None, bullet=None):

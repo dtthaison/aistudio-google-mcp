@@ -491,9 +491,11 @@ def pages(row: Any) -> list[dict[str, str]]:
 
 
 def pages_markdown(row: Any) -> str | None:
-    parts = [f"## {number}\n\n{page['text'].strip()}\n\n> {page['shows'].strip()}\n"
-             for number, page in enumerate(pages(row), 1)]
-    return "\n".join(parts) if parts else None
+    parts = []
+    for number, page in enumerate(pages(row), 1):
+        shows = "\n".join(f"> {line}" for line in page["shows"].strip().splitlines())
+        parts += [t for t in (f"## {number}", page["text"].strip(), shows) if t]
+    return "\n\n".join(parts) + "\n" if parts else None
 
 
 def parse_plan(row: Any) -> list[str]:
@@ -602,17 +604,20 @@ def interactive_markdown(row: Any, embedded: dict[str, str]) -> str | None:
         if inner is not None:
             text, item = embedded.get(inner, ""), False
         else:
-            pieces = list_at(block, 2, 0)
-            text = "".join(_span(s) for s in pieces) if pieces \
-                else " ".join(strings(block))  # a kind of block not seen yet: keep its words
+            text = "".join(_span(s) for s in list_at(block, 2, 0))
+            seen = bool(text.strip())
+            if not seen:  # a kind of block not seen yet: keep its words
+                text = " ".join(strings(block))
             bullet = opt_index(block, 2, 3)
-            item = isinstance(bullet, list)
+            item = bool(text.strip()) and isinstance(bullet, list) and bool(bullet)
+            if not text.strip():
+                continue
             if item:
-                sign = next((v.get("101") for v in _dicts(bullet)), None)
+                sign = next((v["101"] for v in _dicts(bullet) if "101" in v), None)
                 number = isinstance(sign, str) and re.fullmatch(r"\d+\.", sign)
                 text = "  " * (int_at(bullet, 2) or 0) + f"{sign if number else '-'} {text}"
             elif level := {4: 1, 5: 2, 6: 3, 7: 4}.get(int_at(block, 2, 1, 1) or 0):
-                text = "#" * level + " " + "".join(strings([opt_index(s, 2, 0) for s in pieces]))
+                text = "#" * level + " " + (text.replace("**", "") if seen else text)
         if text.strip():
             parts.append(("\n" if item and listed else "\n\n" if parts else "") + text)
             listed = item
