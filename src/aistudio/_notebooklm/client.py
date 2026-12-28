@@ -145,6 +145,8 @@ class NotebookClient:
         made, so it is never sent twice."""
         path = f"/notebook/{notebook}" if notebook else "/"
         what = rpc.name.lower().replace("_", " ")
+        if not retry and self._token is None:
+            await self._open()  # a failure here is not a lost reply: nothing was sent
         attempt = 0
         while True:
             attempt += 1
@@ -168,6 +170,8 @@ class NotebookClient:
     async def chat(self, params: list[Any]) -> str:
         """The whole streamed reply to one question."""
         self._reqid += 100000
+        if self._token is None:
+            await self._open()
         try:
             return await self._post(
                 "chat", lambda: f"{wire.CHAT_URL}?{self._query(_reqid=str(self._reqid))}",

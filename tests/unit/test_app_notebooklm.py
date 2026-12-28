@@ -537,9 +537,11 @@ def test_junk_with_equal_or_missing_times_keeps_the_older():
 
 
 def test_csv_cells_cannot_run_as_formulas():
-    cells = ["=1+1", "@x", "+A1|'x'!A0", "-HYPERLINK(1)", "-5%", "+84 90", "- item", "a=b"]
+    cells = ["=1+1", "@x", "+A1|'x'!A0", "-HYPERLINK(1)", "-5%", "+84 90", "- item", "a=b",
+             "+A1", "\n=1"]
     assert [studio._plain(c) for c in cells] == [
-        "'=1+1", "'@x", "'+A1|'x'!A0", "'-HYPERLINK(1)", "-5%", "+84 90", "- item", "a=b"]
+        "'=1+1", "'@x", "'+A1|'x'!A0", "'-HYPERLINK(1)", "-5%", "+84 90", "- item", "a=b",
+        "'+A1", "'\n=1"]
 
 
 def test_a_link_in_the_way_is_not_followed(tmp_path):

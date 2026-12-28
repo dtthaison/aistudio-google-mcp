@@ -459,11 +459,8 @@ def _seconds(value: Any) -> float | None:
 def _make_options(row: Any, kind: str) -> dict[str, str | None]:
     """The format and length a product was made with, where they change its price; "unknown"
     when the row does not say, so that nobody takes the cheap price for a dear one."""
-    def name(names: dict[int, str], block: list[Any], slot: int) -> str | None:
-        code = int_at(block, slot)
-        if not block:
-            return "unknown"
-        return None if code is None else names.get(code, "unknown")
+    def name(names: dict[int, str], block: list[Any], slot: int) -> str:
+        return names.get(int_at(block, slot) or 0, "unknown")
 
     if kind == "video":
         return {"format": name(VIDEO_LOOKS, list_at(row, 8, 2), 4), "length": None}

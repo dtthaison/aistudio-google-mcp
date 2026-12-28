@@ -228,7 +228,8 @@ def usage_cmd(state: CliState, json_output: bool) -> None:
                  f"{window['resets_at'] or 'at an unknown time'}")
         for action in data["actions"]:
             if action["action"] and action["cost_percent"] is not None:
-                state_text = "" if action["available"] else "  (not enough quota left)"
+                out = action["available"] in (False, 0)
+                state_text = "  (not enough quota left)" if out else ""
                 line(f"  {action['action']}: about {action['cost_percent']:.2f}%{state_text}")
 
     emit(run(state, app.usage), json_output=json_output, render=render)

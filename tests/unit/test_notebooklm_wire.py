@@ -302,7 +302,7 @@ def test_options_that_change_the_price_are_unknown_when_the_row_lacks_them():
     assert rows.parse_artifact(video)["format"] == "unknown"
     video = pad({**dict(enumerate(artifact(3, 4))), 8: [None, None, [[], "en", None, None, 9]]}, 20)
     assert rows.parse_artifact(video)["format"] == "unknown"
-    assert rows.parse_artifact(artifact(1, 4, s6=[None, ["p"]]))["format"] is None
+    assert rows.parse_artifact(artifact(1, 4, s6=[None, ["p"]]))["format"] == "unknown"
 
 
 @pytest.mark.parametrize("data", [

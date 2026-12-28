@@ -116,7 +116,7 @@ async def quote(c: NotebookClient, action: str) -> Quote:
     quota = rows.parse_quota(await c.call(Rpc.LIST_QUOTA, [None], retry=True))
     used = {name: w["used_percent"] for name, w in quota["windows"].items()}
     row = next((a for a in quota["actions"] if a["action"] == action), None)
-    if row is not None and not row["available"]:
+    if row is not None and row["available"] in (False, 0):
         raise QuotaExceededError(f"NotebookLM has no quota left for {action} right now",
                                  hint='see when it resets: "aistudio notebooklm usage"')
     price = row["cost_percent"] if row else None
@@ -498,7 +498,7 @@ async def _note_content(c: NotebookClient, nb: str, note: str) -> str:
 def _plain(cell: str) -> str:
     """A CSV cell that a spreadsheet shows as text: the words come from other people's pages,
     and a cell such as ``=HYPERLINK(...)`` would run. Numbers and "- item" stay as they are."""
-    return f"'{cell}" if re.match(r"(?s)[=@\t\r]|[+-].*[(|!]", cell) else cell
+    return f"'{cell}" if re.match(r"(?s)[=@\t\r\n]|[+-]([A-Za-z$]|.*[(|!])", cell) else cell
 
 
 def write_text(target: Path, text: str) -> None:
@@ -573,7 +573,9 @@ async def _save(c: NotebookClient, nb: str, item: dict[str, Any], product_rows: 
             item["kind"] == "site" and page is None):
         link = rows.artifact_links(row).get(fmt)
         if link is None:
-            raise NotFoundError(f"this {item['kind']} has no {fmt} file")
+            raise NotFoundError(f"this {item['kind']} has no {fmt} file",
+                                hint="it may still be getting ready: run \"aistudio notebooklm "
+                                     f"product download {nb} {item['id']}\" in a minute")
         await c.download(link, target, page=fmt == "html")
     else:
         text = page or await _text_product(c, nb, item, row, fmt)
@@ -652,7 +654,8 @@ async def find_research(c: NotebookClient, ref: str, task: str | None) -> tuple[
     if not runs:
         raise NotFoundError("this notebook has no research")
     if task is None:
-        return data["notebook"], max(runs, key=lambda r: r["created_at"] or "9")
+        return data["notebook"], max(runs, key=lambda r: r["created_at"] or (
+            "9" if r["status"] == "in_progress" else ""))
     return data["notebook"], app.pick(runs, task, "research", name="query")
 
 

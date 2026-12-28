@@ -85,6 +85,14 @@ async def test_an_unclear_reply_to_a_change_says_to_look_first(logged_in_profile
     assert answers == []
 
 
+async def test_a_page_that_does_not_open_is_not_a_lost_reply(logged_in_profile):
+    c = connect(logged_in_profile, lambda request: httpx.Response(503))
+    for work in (c.call(Rpc.CREATE_ARTIFACT, []), c.chat([])):
+        with pytest.raises(ServerError) as caught:
+            await work
+        assert "may have been" not in (caught.value.hint or "")
+
+
 async def test_a_lost_answer_points_to_the_history(logged_in_profile):
     def handler(request):
         return httpx.Response(200, text=PAGE) if request.method == "GET" else httpx.Response(502)
