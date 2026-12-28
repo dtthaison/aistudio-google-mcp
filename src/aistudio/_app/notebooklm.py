@@ -157,6 +157,9 @@ async def summarize(c: NotebookClient, ref: str) -> dict[str, Any]:
     return {"id": nb, **rows.parse_summary(payload)}
 
 
+SHOW_IDEAS = 12  # the kind of suggestion the page asks for in the immersive audio dialog
+
+
 async def suggest(c: NotebookClient, ref: str, *, about: str | None, sources: tuple[str, ...]
                   ) -> dict[str, Any]:
     nb, ids = await source_ids(c, ref, sources)
@@ -167,6 +170,17 @@ async def suggest(c: NotebookClient, ref: str, *, about: str | None, sources: tu
                notebook=nb, retry=True))
     return {"id": nb, "prompts": rows.parse_prompts(prompts),
             "questions": rows.parse_next_steps(steps)}
+
+
+async def suggest_shows(c: NotebookClient, ref: str, *, about: str | None,
+                        sources: tuple[str, ...], language: str | None) -> dict[str, Any]:
+    """Ideas for an immersive audio, each with its show type, voice and background sound."""
+    nb, ids = await source_ids(c, ref, sources)
+    reply = await c.call(
+        Rpc.SUGGEST_PROMPTS,
+        [OPTIONS, nb, [[i] for i in ids], SHOW_IDEAS, None, about or None,
+         language or await output_language(c) or "en"], notebook=nb, retry=True)
+    return {"id": nb, "shows": rows.parse_shows(reply)}
 
 
 # --- account -----------------------------------------------------------------------------------

@@ -12,7 +12,7 @@ NB = "11111111-1111-4111-8111-111111111111"
 
 
 class NoClient:
-    def __init__(self, session):
+    def __init__(self, session, **kwargs):
         pass
 
     async def __aenter__(self):

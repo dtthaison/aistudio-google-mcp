@@ -220,3 +220,44 @@ async def test_upload_registers_then_sends_the_bytes(logged_in_profile, tmp_path
     target = "https://evil.test/"
     with pytest.raises(SchemaDriftError):
         await c.upload(path, notebook="nb", source_id="s", filename="a", content_type="x")
+
+
+def signed_out(request):
+    return httpx.Response(200, text=")]}'\n\n9\n" + json.dumps(
+        [["wrb.fr", parse_qs(urlparse(str(request.url)).query)["rpcids"][0], None, None, None,
+          [16]]]) + "\n")
+
+
+async def test_a_session_that_google_renewed_is_opened_again(logged_in_profile):
+    posts = []
+
+    def handler(request):
+        if request.method == "GET":
+            return httpx.Response(200, text=PAGE)
+        posts.append(request)
+        return signed_out(request) if len(posts) == 1 else httpx.Response(
+            200, text=reply(Rpc.LIST_NOTES, ["ok"]))
+
+    c = connect(logged_in_profile, handler)
+    assert await c.call(Rpc.LIST_NOTES, []) == ["ok"]
+    assert len(posts) == 2
+
+
+async def test_cookies_saved_since_are_used_and_the_retries_end(logged_in_profile):
+    posts, loads = [], []
+    profile = logged_in_profile()
+
+    def reload():
+        loads.append(1)
+        return Session.load(profile)
+
+    def handler(request):
+        if request.method == "GET":
+            return httpx.Response(200, text=PAGE)
+        posts.append(request)
+        return signed_out(request)
+
+    c = connect(logged_in_profile, handler, reload=reload)
+    with pytest.raises(AuthError):
+        await c.call(Rpc.LIST_NOTES, [])
+    assert len(posts) == 3 and loads == [1]

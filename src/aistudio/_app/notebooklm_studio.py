@@ -28,7 +28,9 @@ from aistudio._notebooklm.client import NotebookClient
 from aistudio._notebooklm.wire import Rpc
 from aistudio.exceptions import (
     AIStudioError,
+    AuthError,
     GenerationFailedError,
+    NetworkError,
     NotFoundError,
     OverBudgetError,
     QuotaExceededError,
@@ -55,6 +57,7 @@ INFOGRAPHIC_STYLES = {"auto": 1, "sketch-note": 2, "professional": 3, "bento-gri
 COMIC_STYLES = {"default": 6, "watercolor": 1, "kawaii": 2, "fantasy": 3}
 COMIC_LENGTHS = {"one-page": 1, "medium": 2, "long": 3}
 COMIC_FORMATS = {"landscape": 0, "portrait": 1}
+INTERACTIVE_REPORTS = {"learning-overview": 1, "executive-overview": 2}
 QUANTITIES = {"fewer": 1, "standard": 2, "more": 3}
 DIFFICULTIES = {"easy": 1, "medium": 2, "hard": 3}
 QUESTION_TYPES = {"fill-in-the-blank": 1, "multiple-choice": 2, "multiple-select": 3,
@@ -73,14 +76,14 @@ REPORTS = {
                   "reader-friendly format. Include an attention-grabbing introduction, "
                   "well-organized sections, and a compelling conclusion with takeaways."),
 }
-KINDS = ("audio", "video", "slide-deck", "infographic", "comic", "site", "report", "quiz",
-         "flashcards", "mind-map", "data-table")
+KINDS = ("audio", "video", "slide-deck", "infographic", "comic", "site", "report",
+         "interactive-report", "quiz", "flashcards", "mind-map", "data-table")
 MAKEABLE = KINDS[:-1]  # NotebookLM turned "Data Table" off; old tables can still be saved
 FORMATS: dict[str, tuple[str, ...]] = {
     "audio": ("mp4",), "video": ("mp4",), "infographic": ("png",), "slide-deck": ("pdf", "pptx"),
     "report": ("md",), "data-table": ("csv", "json"), "quiz": ("json", "md", "html"),
     "flashcards": ("json", "md", "html"), "mind-map": ("json", "md", "html"),
-    "comic": ("pdf",), "site": ("html",),
+    "comic": ("pdf",), "site": ("html",), "interactive-report": ("json",),
 }
 SUFFIXES = {"audio": ".m4a"}
 DISCOVERY = {"default": 1, "curious": 3}
@@ -107,6 +110,8 @@ def price_name(kind: str, fmt: str | None = None, length: str | None = None) -> 
         return f"{kind}-unknown"  # has no price, so nothing is started
     if (kind, fmt) in (("video", "cinematic"), ("video", "short"), ("audio", "immersive")):
         return f"{kind}-{fmt}"
+    if kind == "interactive-report":
+        return "report"  # the page shows the same estimate for both
     if kind == "comic" and length in ("one-page", "long"):
         return f"{kind}-{length}"
     return kind
@@ -162,9 +167,8 @@ class Product:
 
 def check_product(product: Product) -> None:
     o = product.options
-    if product.language and (product.kind == "mind-map" or o.get("format") == "cinematic"):
-        raise ValidationError(f"NotebookLM takes no language for a {o.get('format') or ''} "
-                              f"{product.kind}".replace("  ", " "),
+    if product.language and o.get("format") == "cinematic":
+        raise ValidationError("NotebookLM takes no language for a cinematic video",
                               hint="it follows the account's: aistudio notebooklm language")
     if product.kind == "video":
         style, look = o.get("style"), o.get("style_prompt")
@@ -180,6 +184,10 @@ def check_product(product: Product) -> None:
             raise ValidationError("an immersive audio takes --minutes, not --length")
         if o.get("format") != "immersive" and o.get("minutes"):
             raise ValidationError("--minutes goes with --format immersive")
+        if o.get("format") != "immersive" and o.get("show"):
+            raise ValidationError("--show goes with --format immersive")
+        if o.get("format") != "immersive" and (o.get("voices") or o.get("soundscape")):
+            raise ValidationError("--voice and --soundscape go with --format immersive")
 
 
 def _video(p: Product, single: list[Any]) -> list[Any]:
@@ -221,16 +229,21 @@ def _quiz(p: Product) -> list[Any]:
     return [None, [2, None, p.prompt, p.language, None, None, None, levels]]
 
 
-def create_params(nb: str, ids: list[str], p: Product, later: bool = False) -> list[Any]:
+def create_params(nb: str, ids: list[str], p: Product, later: bool = False,
+                  review: bool = False) -> list[Any]:
     """CREATE_ARTIFACT's request: the options sit at a slot that depends on the kind.
-    ``later`` is the page's "Generate later"."""
+    ``later`` is the page's "Generate later"; ``review`` its "Review outline" switch."""
     o = p.options
     single = [[i] for i in ids]
     code, slot, config = 0, 0, []
     if p.kind == "audio" and o.get("format") == "immersive":
         code, slot = 1, 6
-        config = [None, [p.prompt, None, None, single, p.language, None,
-                         AUDIO_FORMATS["immersive"], None, int(o.get("minutes") or 5)]]
+        show: list[Any] = [p.prompt, None, None, single, p.language, None,
+                           AUDIO_FORMATS["immersive"], o.get("show"), int(o.get("minutes") or 5)]
+        voices, sound = [[None, v] for v in o.get("voices") or ()], o.get("soundscape")
+        if voices or sound:
+            show += [None, voices or None, *([sound] if sound else [])]
+        config = [None, show]
     elif p.kind == "audio":
         code, slot = 1, 6
         config = [None, [p.prompt, AUDIO_LENGTHS[o.get("length") or "default"], None, single,
@@ -242,7 +255,7 @@ def create_params(nb: str, ids: list[str], p: Product, later: bool = False) -> l
     elif p.kind in ("quiz", "flashcards"):
         code, slot, config = 4, 9, _quiz(p)
     elif p.kind == "mind-map":
-        code, slot, config = 4, 9, [None, [4, None, p.prompt] if p.prompt else [4]]
+        code, slot, config = 4, 9, [None, [4, None, p.prompt, p.language]]
     elif p.kind == "infographic":
         code, slot = 7, 14
         config = [[p.prompt, p.language, None, ORIENTATIONS[o.get("orientation") or "landscape"],
@@ -252,6 +265,10 @@ def create_params(nb: str, ids: list[str], p: Product, later: bool = False) -> l
         code, slot = 8, 16
         config = [[p.prompt, p.language, SLIDE_FORMATS[o.get("format") or "detailed"],
                    SLIDE_LENGTHS[o.get("length") or "default"]]]
+    elif p.kind == "interactive-report":
+        code, slot = 11, 34
+        config = [None, [p.prompt, p.language, None,
+                         INTERACTIVE_REPORTS[o.get("format") or "learning-overview"]]]
     elif p.kind == "site":
         code, slot, config = 10, 24, [*[None] * 5, [1, p.prompt, p.language]]
     elif p.kind == "comic":
@@ -263,12 +280,17 @@ def create_params(nb: str, ids: list[str], p: Product, later: bool = False) -> l
         raise ValidationError(f"unknown product {p.kind!r}")
     descriptor: list[Any] = [None, None, code, nested(ids)]
     descriptor += [None] * (slot - len(descriptor)) + [config]
-    return [CREATE_OPTIONS, nb, descriptor, *([None, None, None, [1]] if later else [])]
+    params: list[Any] = [CREATE_OPTIONS, nb, descriptor, None, None,
+                         [1] if review else None, [1] if later else None]
+    while params[-1] is None:
+        params.pop()
+    return params
 
 
 async def generate(c: NotebookClient, ref: str, product: Product, *, sources: tuple[str, ...] = (),
                    max_quota: float | None = None, later: bool = False,
-                   wait_s: float | None = None, output: Path | None = None, fmt: str | None = None,
+                   review: bool = False, wait_s: float | None = None, output: Path | None = None,
+                   fmt: str | None = None,
                    on_start: Callable[[dict[str, Any]], None] | None = None,
                    sleep: Sleep = asyncio.sleep, clock: Callable[[], float] = time.monotonic,
                    ) -> dict[str, Any]:
@@ -286,7 +308,8 @@ async def generate(c: NotebookClient, ref: str, product: Product, *, sources: tu
     if product.language is None:
         product = replace(product, language=await app.output_language(c) or "en")
     started = rows.started_artifact(
-        await c.call(Rpc.CREATE_ARTIFACT, create_params(nb, ids, product, later), notebook=nb),
+        await c.call(Rpc.CREATE_ARTIFACT, create_params(nb, ids, product, later, review),
+                     notebook=nb),
         Rpc.CREATE_ARTIFACT)
     result = {"notebook": nb, "kind": product.kind, **started, "quota": price.to_dict()}
     return await _follow(c, nb, result, wait_s=wait_s, output=output, fmt=fmt, on_start=on_start,
@@ -314,7 +337,14 @@ async def wait_product(c: NotebookClient, nb: str, product: str, *, timeout_s: f
     deadline = clock() + timeout_s
     delay, missing = 5.0, 0
     while True:
-        item = next((a for a in await list_products(c, nb) if a["id"] == product), None)
+        try:
+            items = await list_products(c, nb)
+        except (AuthError, NetworkError, ServerError) as exc:
+            exc.hint = (f"{exc.hint}; " if exc.hint else "") + \
+                "the product goes on without you, do not make it again: " \
+                f"aistudio notebooklm product wait {nb} {product}"
+            raise
+        item = next((a for a in items if a["id"] == product), None)
         missing = missing + 1 if item is None else 0
         if item is not None and item["status"] == "completed":
             return item

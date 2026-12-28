@@ -31,7 +31,8 @@ VIDEO_LOOKS = {1: "explainer", 2: "brief", 3: "cinematic", 4: "short"}
 AUDIO_LOOKS = {1: "deep-dive", 2: "brief", 3: "critique", 4: "debate", 6: "immersive"}
 COMIC_SIZES = {1: "one-page", 2: "medium", 3: "long"}
 _PROMPT_AT = {1: (6, 1, 0), 2: (7, 1, 5), 3: (8, 2, 2), 4: (9, 1, 2), 7: (14, 0, 0),
-              8: (16, 0, 0), 9: (18, 1, 0), 10: (24, 5, 1), 12: (38, 0, 0)}
+              8: (16, 0, 0), 9: (18, 1, 0), 10: (24, 5, 1), 11: (34, 1, 0),
+              12: (38, 0, 0)}
 CHAT_GOALS = {1: "default", 2: "custom", 3: "learning-guide"}
 CHAT_LENGTHS = {1: "default", 4: "longer", 5: "shorter"}
 # NotebookLM's own action codes; codes it added since are shown by number.
@@ -128,6 +129,13 @@ def parse_prompts(payload: Any) -> list[dict[str, str]]:
 
     return [{"title": clean(text_at(r, 0)), "prompt": clean(text_at(r, 1))}
             for r in list_at(payload, 0) if text_at(r, 1)]
+
+
+def parse_shows(payload: Any) -> list[dict[str, Any]]:
+    """Ideas for an immersive audio: slot 3 holds the show type, then a voice and a soundscape."""
+    return [{**idea, "show": text_at(r, 3, 0), "voice": text_at(r, 3, 1, 1),
+             "soundscape": text_at(r, 3, 1, 2)}
+            for r in list_at(payload, 0) for idea in parse_prompts([[r]])]
 
 
 def parse_next_steps(payload: Any) -> list[str]:
@@ -445,7 +453,7 @@ def artifact_links(row: Any) -> dict[str, str]:
         links["pdf"] = _link(opt_index(row, 16, 3))
         links["pptx"] = _link(opt_index(row, 16, 4))
     elif kind == "site":
-        links["html"] = _link(opt_index(row, 24, 2))
+        links["html"] = _link(opt_index(row, 24, 3))  # slot 2 is Drive's viewer, not the file
     elif kind == "comic":
         links["pdf"] = _link(opt_index(row, 38, 3))
     return {fmt: link for fmt, link in links.items() if link}
@@ -534,10 +542,7 @@ def app_data(payload: Any) -> tuple[str, Any]:
 
 
 def site_html(row: Any) -> str | None:
-    """A site's page, when the reply carries it: as text or as base64."""
-    text = text_at(row, 24, 3)
-    if text and "<" in text:
-        return text
+    """A site's page, when the reply carries its bytes (the product list leaves them out)."""
     raw = text_at(row, 24, 4)
     try:
         return base64.b64decode(raw).decode("utf-8") if raw else None

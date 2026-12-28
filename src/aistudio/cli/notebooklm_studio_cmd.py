@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 from collections.abc import Callable
 from pathlib import Path
 from typing import Any, TypeVar
@@ -80,7 +81,8 @@ def _maker(kind: str, about: str, timeout: int, *options: Callable[[Any], Any]) 
     def command(state: CliState, notebook: str, prompt: str | None, text_file: Path | None,
                 sources: tuple[str, ...], language: str | None, max_quota: float | None,
                 wait: bool, timeout: int, output: Path | None, json_output: bool,
-                later: bool, save_as: str | None = None, **chosen: Any) -> None:
+                later: bool, review: bool = False, save_as: str | None = None,
+                **chosen: Any) -> None:
         if text_file is not None:
             prompt = read_text(prompt, text_file, arg="PROMPT", option="--file")
         if later and wait:
@@ -99,6 +101,7 @@ def _maker(kind: str, about: str, timeout: int, *options: Callable[[Any], Any]) 
 
         emit(run(state, lambda c: studio.generate(
             c, notebook, product, sources=sources, max_quota=max_quota, later=later,
+            review=review,
             wait_s=float(timeout) if wait else None, output=output, fmt=save_as,
             on_start=started)), json_output=json_output, render=_render_run)
 
@@ -121,6 +124,18 @@ def _maker(kind: str, about: str, timeout: int, *options: Callable[[Any], Any]) 
     make.command(kind)(notebook_argument(click.argument("prompt", required=False)(wrapped)))
 
 
+def _show_type(_ctx: click.Context, _param: click.Parameter, value: str | None) -> str | None:
+    if value is not None and not re.fullmatch(r"[a-z][a-z0-9_]{1,40}", value):
+        raise click.BadParameter("a type is lower-case words joined by _")
+    return value
+
+
+def _review(what: str) -> Callable[[F], F]:
+    return click.option("--review", is_flag=True,
+                        help=f"First make a draft of the {what} to look at; \"product draft\" "
+                             "then shows it, changes it or goes on.")
+
+
 _images = click.option("--images/--no-images", default=None, help="Use pictures from the sources.")
 _quantity = _choice("--quantity", studio.QUANTITIES, "How many (default standard).")
 _difficulty = _choice("--difficulty", studio.DIFFICULTIES, "How hard (default medium).")
@@ -129,14 +144,22 @@ _maker("audio", "Make an audio overview; PROMPT says what to focus on.", 1800,
        _choice("--format", studio.AUDIO_FORMATS, "Kind of show (default deep-dive)."),
        _choice("--length", studio.AUDIO_LENGTHS, "How long it is."),
        click.option("--minutes", type=click.Choice(studio.IMMERSIVE_MINUTES),
-                    help="Length of an immersive audio (default 5)."))
+                    help="Length of an immersive audio (default 5)."),
+       click.option("--show", metavar="TYPE", callback=_show_type,
+                    help="Kind of immersive show, e.g. investigative or field_tape; \"notebooklm "
+                         "suggest --shows\" lists ideas with their type."),
+       click.option("--voice", "voices", multiple=True, metavar="TEXT",
+                    help="Describe a voice of an immersive audio; repeat for each speaker."),
+       click.option("--soundscape", help="Describe the background sound of an immersive audio."))
 _maker("video", "Make a video overview; a cinematic one costs far more quota.", 3600,
        _choice("--format", studio.VIDEO_FORMATS, "Kind of video (default explainer)."),
        _choice("--style", studio.VIDEO_STYLES, "Look of the pictures (default auto)."),
-       click.option("--style-prompt", help="Your own look, with --style custom."))
+       click.option("--style-prompt", help="Your own look, with --style custom."),
+       _review("producer notes"))
 _maker("slide-deck", "Make a slide deck (PDF and PPTX).", 1800,
        _choice("--format", studio.SLIDE_FORMATS, "A detailed deck or one to present."),
-       _choice("--length", studio.SLIDE_LENGTHS, "How long it is."))
+       _choice("--length", studio.SLIDE_LENGTHS, "How long it is."),
+       _review("slide outline"))
 _maker("infographic", "Make an infographic (PNG).", 1200,
        _choice("--orientation", studio.ORIENTATIONS, "Shape (default landscape)."),
        _choice("--detail", studio.DETAILS, "How much it shows (default standard)."),
@@ -144,6 +167,9 @@ _maker("infographic", "Make an infographic (PNG).", 1200,
 _maker("report", "Make a written report (Markdown); PROMPT adds instructions.", 900,
        click.option("--format", type=click.Choice([*studio.REPORTS, "custom"]),
                     help="Kind of report (default briefing); custom follows only PROMPT."))
+_maker("interactive-report", "Make a report to click through on the page.", 1800,
+       _choice("--format", studio.INTERACTIVE_REPORTS, "Kind of report (default "
+                                                       "learning-overview)."))
 _maker("comic", "Make a comic (PDF); the longer it is, the more quota it costs.", 1800,
        _choice("--style", studio.COMIC_STYLES, "Look."),
        _choice("--format", studio.COMIC_FORMATS, "Shape (default landscape)."),

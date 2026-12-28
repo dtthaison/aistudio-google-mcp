@@ -62,9 +62,11 @@ class NotebookClient:
     """One page session: the page's token is read on the first call and refreshed once if the
     server stops accepting it."""
 
-    def __init__(self, session: Session, *, client: httpx.AsyncClient | None = None,
+    def __init__(self, session: Session, *, reload: Callable[[], Session] | None = None,
+                 client: httpx.AsyncClient | None = None,
                  sleep: Callable[[float], Awaitable[None]] = asyncio.sleep) -> None:
         self._session = session
+        self._reload = reload
         self._owns_client = client is None
         self._http = client or httpx.AsyncClient(
             cookies=_jar(session), timeout=httpx.Timeout(60.0, read=180.0),
@@ -109,6 +111,20 @@ class NotebookClient:
         self._build = wire.page_field(response.text, "cfb2h") or ""
         return token
 
+    async def _sign_in_again(self, stage: int) -> bool:
+        """Google changes a session's cookies while a long wait runs. Read the page again, then
+        (stage 2) with the cookies saved on disk, which a browser may have renewed."""
+        if stage > 2 or (stage == 2 and self._reload is None):
+            return False
+        if stage == 2 and self._reload is not None:
+            self._session = self._reload()
+            self._http.cookies = _jar(self._session)
+        try:
+            await self._open()
+        except AuthError:
+            return await self._sign_in_again(stage + 1)
+        return True
+
     def _query(self, **extra: str) -> str:
         params = {**extra, "hl": "en", "rt": "c"}
         if self._sid:
@@ -147,7 +163,7 @@ class NotebookClient:
         what = rpc.name.lower().replace("_", " ")
         if not retry and self._token is None:
             await self._open()  # a failure here is not a lost reply: nothing was sent
-        attempt = 0
+        attempt = stage = 0
         while True:
             attempt += 1
             try:
@@ -156,6 +172,10 @@ class NotebookClient:
                     f"{self._query(rpcids=rpc.value, **{'source-path': path})}",
                     lambda token: wire.batch_body(rpc, params, token), timeout)
                 return wire.unwrap(rpc, text)
+            except AuthError:
+                stage += 1  # refused, so nothing was done and it is safe to send it again
+                if not await self._sign_in_again(stage):
+                    raise
             except SchemaDriftError as exc:
                 if not retry:
                     exc.hint = wire.MAYBE_DONE

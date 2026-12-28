@@ -8,6 +8,7 @@ from aistudio._app import notebooklm as app
 from aistudio._app import notebooklm_studio as studio
 from aistudio._notebooklm.wire import Rpc
 from aistudio.exceptions import (
+    AuthError,
     GenerationFailedError,
     NetworkError,
     NotFoundError,
@@ -424,8 +425,18 @@ def test_create_params_of_every_kind():
         ["P", "en", 2, None, None, None, 1, 1]]
     assert config("audio", 6, format="immersive", minutes="10")[1] == [
         None, ["P", None, None, one, "en", None, 6, None, 10]]
-    assert config("mind-map", 9) == (4, [None, [4, None, "P"]])
-    assert config("mind-map", 9, prompt=None) == (4, [None, [4]])
+    assert config("mind-map", 9) == (4, [None, [4, None, "P", "en"]])
+    assert config("mind-map", 9, prompt=None) == (4, [None, [4, None, None, "en"]])
+    assert config("interactive-report", 34) == (11, [None, ["P", "en", None, 1]])
+    assert config("interactive-report", 34, format="executive-overview")[1] == [
+        None, ["P", "en", None, 2]]
+    assert config("audio", 6, format="immersive", show="investigative")[1][1][7:] == [
+        "investigative", 5]
+    assert config("audio", 6, format="immersive", voices=("low", "high"),
+                  soundscape="rain")[1][1][7:] == [
+        None, 5, None, [[None, "low"], [None, "high"]], "rain"]
+    assert config("audio", 6, format="immersive", voices=("low",))[1][1][9:] == [
+        None, [[None, "low"]]]
     assert config("quiz", 9) == (4, [None, [2, None, "P", "en", None, None, None, [2, 2]]])
     assert config("quiz", 9, question_types=("multiple-choice",), images=False)[1][1][7] == [
         2, 2, None, [1, 3, 4], [True]]
@@ -443,7 +454,9 @@ def test_create_params_of_every_kind():
     studio.Product("video", options={"style_prompt": "ink"}),
     studio.Product("report", options={"format": "custom"}),
     studio.Product("audio", options={"minutes": "5"}),
-    studio.Product("mind-map", language="vi"),
+    studio.Product("audio", options={"show": "investigative"}),
+    studio.Product("audio", options={"voices": ("low",)}),
+    studio.Product("audio", options={"soundscape": "rain"}),
     studio.Product("video", language="vi", options={"format": "cinematic"}),
     studio.Product("audio", options={"format": "immersive", "length": "long"}),
 ])
@@ -516,6 +529,37 @@ async def test_a_half_made_source_or_note_is_named(tmp_path):
     with pytest.raises(NetworkError) as caught:
         await app.create_note(c, NB, "T", "text")
     assert NEW in caught.value.hint
+
+
+def test_later_and_review_sit_after_the_product():
+    def rest(**flags):
+        return studio.create_params(NB, [S1], studio.Product("slide-deck", "P", "en"), **flags)[3:]
+
+    assert rest() == []
+    assert rest(review=True) == [None, None, [1]]
+    assert rest(later=True) == [None, None, None, [1]]
+    assert rest(later=True, review=True) == [None, None, [1], [1]]
+
+
+async def test_suggested_shows_carry_their_voice_and_sound():
+    c = FakeClient(SUGGEST_PROMPTS=[[["Bees", "Tell it", None,
+                                      ["field_tape", [None, "low voice", "rain"]]],
+                                     ["Plain", "Just this"]]])
+    found = await app.suggest_shows(c, NB, about=None, sources=(), language="vi")
+    assert found["shows"] == [
+        {"title": "Bees", "prompt": "Tell it", "show": "field_tape", "voice": "low voice",
+         "soundscape": "rain"},
+        {"title": "Plain", "prompt": "Just this", "show": None, "voice": None,
+         "soundscape": None}]
+    assert c.params("SUGGEST_PROMPTS")[0][3:] == [12, None, None, "vi"]
+
+
+async def test_a_broken_wait_says_the_product_goes_on():
+    c = FakeClient(LIST_ARTIFACTS=AuthError("signed out", hint="sign in"))
+    with pytest.raises(AuthError) as caught:
+        await studio.wait_product(c, NB, ART, timeout_s=60, sleep=no_sleep, clock=Clock())
+    assert caught.value.hint.startswith("sign in; ")
+    assert f"notebooklm product wait {NB} {ART}" in caught.value.hint
 
 
 async def test_waiting_ends_when_the_thing_is_gone():
