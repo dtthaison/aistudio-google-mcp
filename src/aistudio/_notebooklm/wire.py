@@ -72,6 +72,7 @@ class Rpc(str, Enum):
     GET_ARTIFACT_HTML = "v9rmvd"
     REVISE_SLIDE = "KmcKPe"
     RETRY_ARTIFACT = "Rytqqe"
+    UPDATE_DRAFT = "hRBcub"
     COPY_ARTIFACTS = "mKDdke"
     ARTIFACT_CHOICES = "sqTeoe"
     DISCOVER_SOURCES = "Es3dTe"

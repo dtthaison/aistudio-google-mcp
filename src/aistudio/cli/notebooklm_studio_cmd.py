@@ -87,6 +87,8 @@ def _maker(kind: str, about: str, timeout: int, *options: Callable[[Any], Any]) 
             prompt = read_text(prompt, text_file, arg="PROMPT", option="--file")
         if later and wait:
             wait = False  # NotebookLM decides when it runs
+        if review and output:
+            raise ValidationError("--review stops at a draft, so there is no file for -o yet")
         if (output or save_as) and not wait:
             raise ValidationError("-o and --save-as need --wait (and no --later)")
         if save_as and not output:
@@ -132,8 +134,8 @@ def _show_type(_ctx: click.Context, _param: click.Parameter, value: str | None) 
 
 def _review(what: str) -> Callable[[F], F]:
     return click.option("--review", is_flag=True,
-                        help=f"First make a draft of the {what} to look at; \"product draft\" "
-                             "then shows it, changes it or goes on.")
+                        help=f"Stop at a draft of the {what}: \"product get\" shows it and "
+                             "\"product approve\" goes on.")
 
 
 _images = click.option("--images/--no-images", default=None, help="Use pictures from the sources.")
@@ -147,7 +149,7 @@ _maker("audio", "Make an audio overview; PROMPT says what to focus on.", 1800,
                     help="Length of an immersive audio (default 5)."),
        click.option("--show", metavar="TYPE", callback=_show_type,
                     help="Kind of immersive show, e.g. investigative or field_tape; \"notebooklm "
-                         "suggest --shows\" lists ideas with their type."),
+                         "suggest --for immersive-audio\" lists ideas with their type."),
        click.option("--voice", "voices", multiple=True, metavar="TEXT",
                     help="Describe a voice of an immersive audio; repeat for each speaker."),
        click.option("--soundscape", help="Describe the background sound of an immersive audio."))
@@ -311,6 +313,61 @@ def product_retry(state: CliState, notebook: str, product_ref: str, max_quota: f
          json_output=json_output, render=_render_run)
 
 
+@product.command("approve")
+@notebook_argument
+@product_argument
+@click.option("--change", metavar="TEXT", help="What to do differently from the draft.")
+@max_quota_option
+@_wait(1800)
+@common
+def product_approve(state: CliState, notebook: str, product_ref: str, change: str | None,
+                    max_quota: float | None, wait: bool, timeout: int, json_output: bool) -> None:
+    """Go on from a draft made with --review (uses quota)."""
+    emit(run(state, lambda c: studio.approve_draft(c, notebook, product_ref, change=change,
+                                                   max_quota=max_quota,
+                                                   wait_s=float(timeout) if wait else None)),
+         json_output=json_output, render=_render_run)
+
+
+def _page_text(name: str, about: str) -> Callable[[F], F]:
+    return click.option(name, multiple=True, type=(click.IntRange(0 if name == "--add" else 1),
+                                                   str), metavar="PAGE TEXT", help=about)
+
+
+def _pages(_ctx: click.Context, _param: click.Parameter, value: str | None) -> tuple[int, ...]:
+    try:
+        return tuple(int(v) for v in value.split(",")) if value else ()
+    except ValueError:
+        raise click.BadParameter("give page numbers with commas, e.g. 3,1,2") from None
+
+
+@product.command("revise")
+@notebook_argument
+@product_argument
+@_page_text("--change", "Change this page; repeat for more pages.")
+@_page_text("--add", "Add a page after this one (0: at the start); repeat for more.")
+@click.option("--delete", "deletes", type=click.IntRange(1), multiple=True, metavar="PAGE",
+              help="Leave this page out; repeat for more.")
+@click.option("--order", callback=_pages, metavar="PAGES",
+              help="The new order of the pages you keep, e.g. 3,1,2.")
+@max_quota_option
+@_wait(1200)
+@common
+def product_revise(state: CliState, notebook: str, product_ref: str,
+                   change: tuple[tuple[int, str], ...], add: tuple[tuple[int, str], ...],
+                   deletes: tuple[int, ...], order: tuple[int, ...], max_quota: float | None,
+                   wait: bool, timeout: int, json_output: bool) -> None:
+    """Change the pages of a slide deck or comic (uses quota).
+
+    NotebookLM makes a new copy; the old one stays. Pages are counted from 1, as they are now.
+    """
+    revision = studio.Revision(change, add, deletes, order)
+    emit(run(state, lambda c: studio.revise_pages(c, notebook, product_ref, revision,
+                                                  max_quota=max_quota,
+                                                  wait_s=float(timeout) if wait else None)),
+         json_output=json_output, render=_render_run)
+
+
 @product.command("revise-slide")
 @notebook_argument
 @product_argument
@@ -322,8 +379,9 @@ def product_retry(state: CliState, notebook: str, product_ref: str, max_quota: f
 def product_revise_slide(state: CliState, notebook: str, product_ref: str, slide: int,
                          prompt: str, max_quota: float | None, wait: bool, timeout: int,
                          json_output: bool) -> None:
-    """Change one SLIDE of a deck, counted from 1 (uses quota); the old deck stays."""
-    emit(run(state, lambda c: studio.revise_slide(c, notebook, product_ref, slide, prompt,
+    """Change one SLIDE of a deck, counted from 1; short for "revise --change SLIDE PROMPT"."""
+    revision = studio.Revision(changes=((slide, prompt),))
+    emit(run(state, lambda c: studio.revise_pages(c, notebook, product_ref, revision,
                                                   max_quota=max_quota,
                                                   wait_s=float(timeout) if wait else None)),
          json_output=json_output, render=_render_run)

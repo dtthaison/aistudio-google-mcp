@@ -56,7 +56,8 @@ def test_every_command_that_uses_notebooklm_quota_has_a_budget_option():
     makers = {path for path, _ in commands(cli) if path.startswith("aistudio notebooklm make ")}
     assert len(makers) == 11
     assert names == makers | {f"aistudio notebooklm {c}" for c in (
-        "product retry", "product revise-slide", "research start")}
+        "product approve", "product retry", "product revise",
+        "product revise-slide", "research start")}
 
 
 def test_upscale_options_have_no_default_and_pair_with_a_budget_option():

@@ -208,19 +208,19 @@ def summary_cmd(state: CliState, notebook: str, json_output: bool) -> None:
 @notebooklm.command("suggest")
 @notebook_argument
 @click.option("--about", help="What the suggestions should be about.")
-@click.option("--shows", is_flag=True,
-              help="Suggest immersive audio shows, for \"make audio --format immersive\".")
-@click.option("--language", metavar="CODE", help="With --shows: their language.")
+@click.option("--for", "kind", type=click.Choice(list(app.IDEAS)),
+              help="Suggest prompts for \"make\" with this kind of product.")
+@click.option("--language", metavar="CODE", help="With --for: their language.")
 @source_option
 @common
-def suggest_cmd(state: CliState, notebook: str, about: str | None, shows: bool,
+def suggest_cmd(state: CliState, notebook: str, about: str | None, kind: str | None,
                 language: str | None, sources: tuple[str, ...], json_output: bool) -> None:
-    """Suggest prompts and next questions for a notebook, or immersive audio shows."""
-    if language and not shows:
-        raise ValidationError("--language goes with --shows")
-    if shows:
-        emit(run(state, lambda c: app.suggest_shows(c, notebook, about=about, sources=sources,
-                                                    language=language)),
+    """Suggest prompts and next questions for a notebook, or prompts for a product."""
+    if language and not kind:
+        raise ValidationError("--language goes with --for")
+    if kind:
+        emit(run(state, lambda c: app.suggest_for(c, notebook, kind, about=about, sources=sources,
+                                                  language=language)),
              json_output=json_output, render=fields)
         return
     emit(run(state, lambda c: app.suggest(c, notebook, about=about, sources=sources)),

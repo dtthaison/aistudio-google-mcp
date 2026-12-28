@@ -80,10 +80,11 @@ KINDS = ("audio", "video", "slide-deck", "infographic", "comic", "site", "report
          "interactive-report", "quiz", "flashcards", "mind-map", "data-table")
 MAKEABLE = KINDS[:-1]  # NotebookLM turned "Data Table" off; old tables can still be saved
 FORMATS: dict[str, tuple[str, ...]] = {
-    "audio": ("mp4",), "video": ("mp4",), "infographic": ("png",), "slide-deck": ("pdf", "pptx"),
+    "audio": ("mp4",), "video": ("mp4",), "infographic": ("png",),
+    "slide-deck": ("pdf", "pptx", "md"),
     "report": ("md",), "data-table": ("csv", "json"), "quiz": ("json", "md", "html"),
     "flashcards": ("json", "md", "html"), "mind-map": ("json", "md", "html"),
-    "comic": ("pdf",), "site": ("html",), "interactive-report": ("json",),
+    "comic": ("pdf", "md"), "site": ("html",), "interactive-report": ("md",),
 }
 SUFFIXES = {"audio": ".m4a"}
 DISCOVERY = {"default": 1, "curious": 3}
@@ -130,9 +131,11 @@ async def quote(c: NotebookClient, action: str) -> Quote:
     return Quote(action, price, used)
 
 
-async def _allow(c: NotebookClient, action: str, max_quota: float | None) -> Quote:
+async def _allow(c: NotebookClient, action: str, max_quota: float | None, times: int = 1) -> Quote:
     """The quote, or an error when ``max_quota`` does not cover it (nothing is started)."""
     price = await quote(c, action)
+    if times > 1 and price.percent is not None:
+        price = replace(price, percent=round(price.percent * times, 2))
     if max_quota is None:
         return price
     if price.percent is None:
@@ -346,7 +349,7 @@ async def wait_product(c: NotebookClient, nb: str, product: str, *, timeout_s: f
             raise
         item = next((a for a in items if a["id"] == product), None)
         missing = missing + 1 if item is None else 0
-        if item is not None and item["status"] == "completed":
+        if item is not None and item["status"] in ("completed", "pending_review"):
             return item
         if item is not None and item["status"] == "failed":
             raise GenerationFailedError(
@@ -428,23 +431,103 @@ async def retry_product(c: NotebookClient, ref: str, product: str, *, max_quota:
                          sleep=sleep, clock=clock)
 
 
-async def revise_slide(c: NotebookClient, ref: str, product: str, slide: int, prompt: str, *,
+async def approve_draft(c: NotebookClient, ref: str, product: str, *, change: str | None = None,
+                        max_quota: float | None, wait_s: float | None = None,
+                        sleep: Sleep = asyncio.sleep,
+                        clock: Callable[[], float] = time.monotonic) -> dict[str, Any]:
+    """Make the product from its draft; ``change`` is what to do differently from the draft."""
+    nb, item = await find_product(c, ref, product)
+    if item["status"] != "pending_review":
+        raise ValidationError(f"{item['title'] or item['id']!r} is {item['status']}: it has no "
+                              "draft to approve")
+    if change is not None and not change.strip():
+        raise ValidationError("say what to change, or leave --change out")
+    price = await _allow(c, price_name(item["kind"], item["format"], item["length"]), max_quota)
+    if max_quota is None:
+        return {"notebook": nb, "id": item["id"], "draft": item["draft"],
+                **_quoted(item["kind"], price)}
+    reply = await c.call(Rpc.UPDATE_DRAFT, [CREATE_OPTIONS, item["id"],
+                                            *([None, [[change]]] if change else [])], notebook=nb)
+    started = rows.started_artifact([reply], Rpc.UPDATE_DRAFT)
+    result = {"notebook": nb, "kind": item["kind"], **started, "quota": price.to_dict()}
+    return await _follow(c, nb, result, wait_s=wait_s, output=None, fmt=None, on_start=None,
+                         sleep=sleep, clock=clock)
+
+
+@dataclass(frozen=True)
+class Revision:
+    """Changes to the pages of a deck or comic; pages are counted from 1."""
+
+    changes: tuple[tuple[int, str], ...] = ()
+    adds: tuple[tuple[int, str], ...] = ()  # (the page it comes after, or 0; what it shows)
+    deletes: tuple[int, ...] = ()
+    order: tuple[int, ...] = ()
+
+    @property
+    def made(self) -> int:
+        """How many pictures NotebookLM draws for it."""
+        return len(self.changes) + len(self.adds)
+
+
+def revision_params(revision: Revision, count: int) -> list[Any]:
+    """REVISE_SLIDE's change block: changed pages, new pages, and the new order, where a new
+    page is -1 and a page left out is deleted."""
+    named = [n for n, _ in (*revision.changes, *revision.adds)] + [*revision.deletes,
+                                                                   *revision.order]
+    if any(n > count for n in named) or any(n < 1 for n, _ in revision.changes):
+        raise ValidationError(f"it has pages 1 to {count}")
+    if any(not text.strip() for _, text in (*revision.changes, *revision.adds)):
+        raise ValidationError("say what each changed or new page should show")
+    kept = [n for n in range(1, count + 1) if n not in revision.deletes]
+    order = list(revision.order) or kept
+    if sorted(order) != kept:
+        raise ValidationError("--order names every page you keep, once each")
+    changed = [n for n, _ in revision.changes]
+    if len(set(changed)) != len(changed) or set(changed) & set(revision.deletes):
+        raise ValidationError("change a page once, and do not change one you delete")
+    if any(after and after not in order for after, _ in revision.adds):
+        raise ValidationError("a new page cannot come after one you delete")
+    adds, pages = [], []
+    for page in (0, *order):
+        if page:
+            pages.append(page - 1)
+        for after, text in revision.adds:
+            if after == page:
+                adds.append([text])
+                pages.append(-1)
+    if not pages:
+        raise ValidationError("at least one page has to stay")
+    if not revision.changes and pages == list(range(count)):
+        raise ValidationError("nothing to change: use --change, --add, --delete or --order")
+    block: list[Any] = [[[n - 1, text] for n, text in revision.changes] or None, adds or None,
+                        pages if pages != list(range(count)) else None]
+    while block[-1] is None:
+        block.pop()
+    return block
+
+
+async def revise_pages(c: NotebookClient, ref: str, product: str, revision: Revision, *,
                        max_quota: float | None, wait_s: float | None = None,
                        sleep: Sleep = asyncio.sleep, clock: Callable[[], float] = time.monotonic,
                        ) -> dict[str, Any]:
-    """Change one slide (counted from 1); NotebookLM makes a new deck and keeps the old one."""
+    """Change pages of a deck or comic; NotebookLM makes a new one and keeps the old."""
     nb, item = await find_product(c, ref, product)
-    if item["kind"] != "slide-deck":
-        raise ValidationError(f"{item['title']!r} is a {item['kind']}, not a slide deck")
-    if slide < 1 or not prompt.strip():
-        raise ValidationError("give a slide number from 1 and what to change")
-    price = await _allow(c, "revise-slide", max_quota)
+    if item["kind"] not in ("slide-deck", "comic"):
+        raise ValidationError(f"{item['title']!r} is a {item['kind']}, not a slide deck or comic")
+    if item["status"] != "completed":
+        raise ValidationError(f"{item['title'] or item['id']!r} is {item['status']}, not ready")
+    row = next((r for r in await _product_rows(c, nb) if rows.text_at(r, 0) == item["id"]), None)
+    count = len(rows.pages(row))
+    if not count:
+        raise ServerError("NotebookLM did not list the pages of this product")
+    block = revision_params(revision, count)
+    action = "revise-comic" if item["kind"] == "comic" else "revise-slide"
+    price = await _allow(c, action, max_quota, times=max(1, revision.made))
     if max_quota is None:
-        return {"notebook": nb, "id": item["id"], **_quoted("revise-slide", price)}
+        return {"notebook": nb, "id": item["id"], **_quoted(action, price)}
     started = rows.started_artifact(await c.call(
-        Rpc.REVISE_SLIDE, [[2], item["id"], [[[slide - 1, prompt]]]], notebook=nb),
-        Rpc.REVISE_SLIDE)
-    result = {"notebook": nb, "kind": "slide-deck", **started, "revised_from": item["id"],
+        Rpc.REVISE_SLIDE, [CREATE_OPTIONS, item["id"], block], notebook=nb), Rpc.REVISE_SLIDE)
+    result = {"notebook": nb, "kind": item["kind"], **started, "revised_from": item["id"],
               "quota": price.to_dict()}
     return await _follow(c, nb, result, wait_s=wait_s, output=None, fmt=None, on_start=None,
                          sleep=sleep, clock=clock)
@@ -557,6 +640,16 @@ async def _text_product(c: NotebookClient, nb: str, item: dict[str, Any], row: A
         if text is None:
             raise ServerError("the report has no text")
         return text
+    if kind in ("slide-deck", "comic"):
+        text = rows.pages_markdown(row)
+        if text is None:
+            raise ServerError(f"the {kind} has no text")
+        return f"# {item['title']}\n\n{text}"
+    if kind == "interactive-report":
+        text = rows.interactive_markdown(row, await _embedded(c, nb, rows.embedded_ids(row)))
+        if text is None:
+            raise ServerError("the report has no text")
+        return f"# {item['title']}\n\n{text}"
     if kind == "data-table":
         table = rows.table_rows(row)
         if fmt == "json":
@@ -580,6 +673,16 @@ async def _text_product(c: NotebookClient, nb: str, item: dict[str, Any], row: A
     return json.dumps(data, indent=2, ensure_ascii=False) + "\n"
 
 
+async def _embedded(c: NotebookClient, nb: str, ids: list[str]) -> dict[str, str]:
+    """A line for each product that a report offers to make (they are only suggestions)."""
+    async def line(product: str) -> str:
+        inner = rows.parse_artifact(rows.opt_index(await c.call(
+            Rpc.GET_ARTIFACT_HTML, [product], notebook=nb, retry=True), 0))
+        return f"> {inner['kind'].replace('-', ' ').capitalize()}: {inner['title']}"
+
+    return dict(zip(ids, await asyncio.gather(*map(line, ids)), strict=True))
+
+
 async def download(c: NotebookClient, ref: str, product: str, *, output: Path | None = None,
                    fmt: str | None = None, overwrite: bool = False) -> dict[str, Any]:
     nb, item = await find_product(c, ref, product)
@@ -599,8 +702,8 @@ async def _save(c: NotebookClient, nb: str, item: dict[str, Any], product_rows: 
     check_target(target, overwrite)
     row = next((r for r in product_rows if rows.text_at(r, 0) == item["id"]), None)
     page = rows.site_html(row) if item["kind"] == "site" else None
-    if item["kind"] in ("audio", "video", "infographic", "slide-deck", "comic") or (
-            item["kind"] == "site" and page is None):
+    if (item["kind"] in ("audio", "video", "infographic", "slide-deck", "comic")
+            and fmt != "md") or (item["kind"] == "site" and page is None):
         link = rows.artifact_links(row).get(fmt)
         if link is None:
             raise NotFoundError(f"this {item['kind']} has no {fmt} file",
