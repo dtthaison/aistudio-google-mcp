@@ -604,7 +604,8 @@ def interactive_markdown(row: Any, embedded: dict[str, str]) -> str | None:
         if inner is not None:
             text, item = embedded.get(inner, ""), False
         else:
-            text = "".join(_span(s) for s in list_at(block, 2, 0))
+            spans = list_at(block, 2, 0)
+            text = "".join(_span(s) for s in spans)
             seen = bool(text.strip())
             if not seen:  # a kind of block not seen yet: keep its words
                 text = " ".join(strings(block))
@@ -617,7 +618,8 @@ def interactive_markdown(row: Any, embedded: dict[str, str]) -> str | None:
                 number = isinstance(sign, str) and re.fullmatch(r"\d+\.", sign)
                 text = "  " * (int_at(bullet, 2) or 0) + f"{sign if number else '-'} {text}"
             elif level := {4: 1, 5: 2, 6: 3, 7: 4}.get(int_at(block, 2, 1, 1) or 0):
-                text = "#" * level + " " + (text.replace("**", "") if seen else text)
+                plain = "".join(text_at(s, 2, 0) or "" for s in spans) if seen else text
+                text = "#" * level + " " + plain
         if text.strip():
             parts.append(("\n" if item and listed else "\n\n" if parts else "") + text)
             listed = item

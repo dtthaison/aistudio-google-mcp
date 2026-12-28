@@ -714,6 +714,8 @@ def test_report_blocks_of_an_unknown_shape_keep_their_words():
         return rows.interactive_markdown([*[None] * 34, [[[list(blocks)]]]], {})
 
     assert text([0, 9, [[], [None, 5], "Section"]]) == "## Section\n"
+    assert text([0, 9, [[[0, 9, ["a ** b ", [True, True]]], [0, 9, ["c"]]], [None, 6]]]
+                ) == "### a ** b c\n"
     assert text([0, 9, [[[0, 1, [None]]], None, None, None, "kept"]]) == "kept\n"
     assert text([0, 9, [[[0, 1, ["plain"]]], None, None, []]]) == "plain\n"
     assert text([0, 9, [[[0, 1, ["b"]]], None, None, [None, None, 0, {"x": 1}, {"101": "2."}]]]
