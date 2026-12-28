@@ -389,6 +389,30 @@ quotes and write each `'` as `'\''`.
     command without `--max-quota` first, tell the user the estimate, and pass `--max-quota` only
     after their OK. Audio is about 9%, a video 9%, a cinematic video 64%, slides 7%, a report 2%,
     an immersive audio 15%, a comic 2 to 10%, a site 2%, the rest about 1% or less; deep research 2%.
+  - Every `make KIND` takes a prompt of the user's own (`["<focus>"]` or `--file F`), `-s <source>`
+    (repeat), `--language CODE` and `--later` (NotebookLM runs it when there is room; it does not
+    wait). Pick the options that fit the request. Each kind's own:
+    - `audio`: `--format deep-dive|brief|critique|debate|immersive`, `--length short|default|long`;
+      immersive takes `--minutes 5|10|20|30|40`, `--show`, `--voice` and `--soundscape`, not `--length`.
+    - `video`: `--format explainer|brief|cinematic|short`, `--style auto|classic|whiteboard|heritage|
+      paper-craft|watercolor|anime|retro-print|kawaii|custom` (custom needs `--style-prompt "<look>"`),
+      `--review`. Cinematic and short take no style; cinematic takes no language.
+    - `slide-deck`: `--format detailed|presenter`, `--length default|short`, `--review`,
+      `--save-as pptx`.
+    - `infographic`: `--orientation landscape|portrait|square`, `--detail concise|standard|detailed`,
+      `--style auto|sketch-note|professional|bento-grid|editorial|instructional|bricks|clay|anime|
+      kawaii|scientific`.
+    - `comic`: `--style default|watercolor|kawaii|fantasy`, `--format landscape|portrait`,
+      `--length one-page|medium|long`.
+    - `report`: `--format briefing|study-guide|blog-post|custom` (custom follows only the prompt).
+      `interactive-report`: `--format learning-overview|executive-overview`.
+    - `quiz`, `flashcards`: `--quantity fewer|standard|more`, `--difficulty easy|medium|hard`,
+      `--images/--no-images`; quiz also `--type fill-in-the-blank|multiple-choice|multiple-select|
+      short-answer` (repeat).
+    - `site`, `mind-map`: only the shared options.
+  - `product download --format md` saves the words of a deck or comic, a quiz, cards or a mind map.
+  - `configure <notebook> --prompt "<instructions>"` sets the chat's own instructions; also `--goal
+    default|learning-guide|custom` and `--length default|longer|shorter`.
   - `make slide-deck|video --review` stops at a draft (status `pending_review`). `product get --json`
     gives it as `draft` (one text per page): show it to the user, then `product approve
     [--change "<what to do differently>"] --max-quota N` makes the product. The change is applied and

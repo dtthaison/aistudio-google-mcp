@@ -26,6 +26,7 @@ reviewer corrects the same mistake twice, add a check for it and a row here, in 
 | Never delete the user's AI Studio Build apps or anything in Flow or Flow Music | judgment |
 | Facts learned from the live site (request shapes, prices, failures) go in `docs/wire/findings.md` | judgment |
 | A user-visible change updates `README.md` and `integrations/claude-code/aistudio/SKILL.md` | judgment |
+| The skill names every `notebooklm make` option and choice | `tests/cli/test_notebooklm_cmd.py` |
 
 ## Shape of the code
 

@@ -1,4 +1,5 @@
 import json
+from pathlib import Path
 
 import click
 import pytest
@@ -225,3 +226,22 @@ def test_the_newer_options_reach_the_use_cases(invoke, monkeypatch):
     assert invoke("suggest", "Bees", "--for", "quiz", "--language", "vi", "--json").exit_code == 0
     assert ideas[0][0][1] == "quiz" and ideas[0][1]["language"] == "vi"
     assert invoke("suggest", "Bees", "--language", "vi").exit_code == 1
+
+
+def test_the_skill_names_every_make_option_and_choice():
+    """An agent only uses what the skill tells it about."""
+    skill = Path(__file__).parents[2] / "integrations/claude-code/aistudio/SKILL.md"
+    text = skill.read_text(encoding="utf-8")
+    notes = text[text.index("- **NotebookLM (`aistudio notebooklm`).**"):]
+    for path, command in ALL.items():
+        if path[0] != "make":
+            continue
+        assert path[1] in notes, path
+        for option in (p for p in command.params if isinstance(p, click.Option)):
+            if option.name in ("output", "save_as", "wait", "timeout", "json_output", "text_file"):
+                continue
+            names = [n for n in option.opts if n.startswith("--")]
+            assert any(n in text for n in names) or "-s" in option.opts, (path, names)
+            if isinstance(option.type, click.Choice):
+                missing = [c for c in option.type.choices if str(c) not in notes]
+                assert not missing, (path, names, missing)
