@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 from collections.abc import Callable
 from pathlib import Path
 from typing import Any, TypeVar
@@ -80,11 +81,14 @@ def _maker(kind: str, about: str, timeout: int, *options: Callable[[Any], Any]) 
     def command(state: CliState, notebook: str, prompt: str | None, text_file: Path | None,
                 sources: tuple[str, ...], language: str | None, max_quota: float | None,
                 wait: bool, timeout: int, output: Path | None, json_output: bool,
-                later: bool, save_as: str | None = None, **chosen: Any) -> None:
+                later: bool, review: bool = False, save_as: str | None = None,
+                **chosen: Any) -> None:
         if text_file is not None:
             prompt = read_text(prompt, text_file, arg="PROMPT", option="--file")
         if later and wait:
             wait = False  # NotebookLM decides when it runs
+        if review and output:
+            raise ValidationError("--review stops at a draft, so there is no file for -o yet")
         if (output or save_as) and not wait:
             raise ValidationError("-o and --save-as need --wait (and no --later)")
         if save_as and not output:
@@ -99,6 +103,7 @@ def _maker(kind: str, about: str, timeout: int, *options: Callable[[Any], Any]) 
 
         emit(run(state, lambda c: studio.generate(
             c, notebook, product, sources=sources, max_quota=max_quota, later=later,
+            review=review,
             wait_s=float(timeout) if wait else None, output=output, fmt=save_as,
             on_start=started)), json_output=json_output, render=_render_run)
 
@@ -121,6 +126,18 @@ def _maker(kind: str, about: str, timeout: int, *options: Callable[[Any], Any]) 
     make.command(kind)(notebook_argument(click.argument("prompt", required=False)(wrapped)))
 
 
+def _show_type(_ctx: click.Context, _param: click.Parameter, value: str | None) -> str | None:
+    if value is not None and not re.fullmatch(r"[a-z][a-z0-9_]{1,40}", value):
+        raise click.BadParameter("a type is lower-case words joined by _")
+    return value
+
+
+def _review(what: str) -> Callable[[F], F]:
+    return click.option("--review", is_flag=True,
+                        help=f"Stop at a draft of the {what}: \"product get\" shows it and "
+                             "\"product approve\" goes on.")
+
+
 _images = click.option("--images/--no-images", default=None, help="Use pictures from the sources.")
 _quantity = _choice("--quantity", studio.QUANTITIES, "How many (default standard).")
 _difficulty = _choice("--difficulty", studio.DIFFICULTIES, "How hard (default medium).")
@@ -129,14 +146,22 @@ _maker("audio", "Make an audio overview; PROMPT says what to focus on.", 1800,
        _choice("--format", studio.AUDIO_FORMATS, "Kind of show (default deep-dive)."),
        _choice("--length", studio.AUDIO_LENGTHS, "How long it is."),
        click.option("--minutes", type=click.Choice(studio.IMMERSIVE_MINUTES),
-                    help="Length of an immersive audio (default 5)."))
+                    help="Length of an immersive audio (default 5)."),
+       click.option("--show", metavar="TYPE", callback=_show_type,
+                    help="Kind of immersive show, e.g. investigative or field_tape; \"notebooklm "
+                         "suggest --for immersive-audio\" lists ideas with their type."),
+       click.option("--voice", "voices", multiple=True, metavar="TEXT",
+                    help="Describe a voice of an immersive audio; repeat for each speaker."),
+       click.option("--soundscape", help="Describe the background sound of an immersive audio."))
 _maker("video", "Make a video overview; a cinematic one costs far more quota.", 3600,
        _choice("--format", studio.VIDEO_FORMATS, "Kind of video (default explainer)."),
        _choice("--style", studio.VIDEO_STYLES, "Look of the pictures (default auto)."),
-       click.option("--style-prompt", help="Your own look, with --style custom."))
+       click.option("--style-prompt", help="Your own look, with --style custom."),
+       _review("producer notes"))
 _maker("slide-deck", "Make a slide deck (PDF and PPTX).", 1800,
        _choice("--format", studio.SLIDE_FORMATS, "A detailed deck or one to present."),
-       _choice("--length", studio.SLIDE_LENGTHS, "How long it is."))
+       _choice("--length", studio.SLIDE_LENGTHS, "How long it is."),
+       _review("slide outline"))
 _maker("infographic", "Make an infographic (PNG).", 1200,
        _choice("--orientation", studio.ORIENTATIONS, "Shape (default landscape)."),
        _choice("--detail", studio.DETAILS, "How much it shows (default standard)."),
@@ -144,6 +169,9 @@ _maker("infographic", "Make an infographic (PNG).", 1200,
 _maker("report", "Make a written report (Markdown); PROMPT adds instructions.", 900,
        click.option("--format", type=click.Choice([*studio.REPORTS, "custom"]),
                     help="Kind of report (default briefing); custom follows only PROMPT."))
+_maker("interactive-report", "Make a report to click through on the page.", 1800,
+       _choice("--format", studio.INTERACTIVE_REPORTS, "Kind of report (default "
+                                                       "learning-overview)."))
 _maker("comic", "Make a comic (PDF); the longer it is, the more quota it costs.", 1800,
        _choice("--style", studio.COMIC_STYLES, "Look."),
        _choice("--format", studio.COMIC_FORMATS, "Shape (default landscape)."),
@@ -216,7 +244,8 @@ def product_wait(state: CliState, notebook: str, product_ref: str, timeout: int,
 @click.option("--kind", type=click.Choice(studio.KINDS), help="With --all: only this kind.")
 @click.option("--format", "fmt", type=click.Choice(sorted({f for v in studio.FORMATS.values()
                                                            for f in v})),
-              help="pptx for a deck, md or html for a quiz, cards or mind map, json for a table.")
+              help="pptx for a deck, md for the words of a deck or comic, md or html for a quiz, "
+                   "cards or mind map, json for a table.")
 @click.option("-o", "--output", type=click.Path(path_type=Path),
               help="A file, or a folder (always a folder with --all).")
 @click.option("--overwrite", is_flag=True, help="Replace a file that exists.")
@@ -285,6 +314,61 @@ def product_retry(state: CliState, notebook: str, product_ref: str, max_quota: f
          json_output=json_output, render=_render_run)
 
 
+@product.command("approve")
+@notebook_argument
+@product_argument
+@click.option("--change", metavar="TEXT", help="What to do differently from the draft.")
+@max_quota_option
+@_wait(1800)
+@common
+def product_approve(state: CliState, notebook: str, product_ref: str, change: str | None,
+                    max_quota: float | None, wait: bool, timeout: int, json_output: bool) -> None:
+    """Go on from a draft made with --review (uses quota)."""
+    emit(run(state, lambda c: studio.approve_draft(c, notebook, product_ref, change=change,
+                                                   max_quota=max_quota,
+                                                   wait_s=float(timeout) if wait else None)),
+         json_output=json_output, render=_render_run)
+
+
+def _page_text(name: str, about: str) -> Callable[[F], F]:
+    return click.option(name, multiple=True, type=(click.IntRange(0 if name == "--add" else 1),
+                                                   str), metavar="PAGE TEXT", help=about)
+
+
+def _pages(_ctx: click.Context, _param: click.Parameter, value: str | None) -> tuple[int, ...]:
+    try:
+        return tuple(int(v) for v in value.split(",")) if value else ()
+    except ValueError:
+        raise click.BadParameter("give page numbers with commas, e.g. 3,1,2") from None
+
+
+@product.command("revise")
+@notebook_argument
+@product_argument
+@_page_text("--change", "Change this page; repeat for more pages.")
+@_page_text("--add", "Add a page after this one (0: at the start); repeat for more.")
+@click.option("--delete", "deletes", type=click.IntRange(1), multiple=True, metavar="PAGE",
+              help="Leave this page out; repeat for more.")
+@click.option("--order", callback=_pages, metavar="PAGES",
+              help="The new order of the pages you keep, e.g. 3,1,2.")
+@max_quota_option
+@_wait(1200)
+@common
+def product_revise(state: CliState, notebook: str, product_ref: str,
+                   change: tuple[tuple[int, str], ...], add: tuple[tuple[int, str], ...],
+                   deletes: tuple[int, ...], order: tuple[int, ...], max_quota: float | None,
+                   wait: bool, timeout: int, json_output: bool) -> None:
+    """Change the pages of a slide deck or comic (uses quota).
+
+    NotebookLM makes a new copy; the old one stays. Pages are counted from 1, as they are now.
+    """
+    revision = studio.Revision(change, add, deletes, order)
+    emit(run(state, lambda c: studio.revise_pages(c, notebook, product_ref, revision,
+                                                  max_quota=max_quota,
+                                                  wait_s=float(timeout) if wait else None)),
+         json_output=json_output, render=_render_run)
+
+
 @product.command("revise-slide")
 @notebook_argument
 @product_argument
@@ -296,8 +380,9 @@ def product_retry(state: CliState, notebook: str, product_ref: str, max_quota: f
 def product_revise_slide(state: CliState, notebook: str, product_ref: str, slide: int,
                          prompt: str, max_quota: float | None, wait: bool, timeout: int,
                          json_output: bool) -> None:
-    """Change one SLIDE of a deck, counted from 1 (uses quota); the old deck stays."""
-    emit(run(state, lambda c: studio.revise_slide(c, notebook, product_ref, slide, prompt,
+    """Change one SLIDE, counted from 1: short for "revise --change SLIDE PROMPT" (uses quota)."""
+    revision = studio.Revision(changes=((slide, prompt),))
+    emit(run(state, lambda c: studio.revise_pages(c, notebook, product_ref, revision,
                                                   max_quota=max_quota,
                                                   wait_s=float(timeout) if wait else None)),
          json_output=json_output, render=_render_run)

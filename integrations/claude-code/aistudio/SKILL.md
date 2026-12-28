@@ -79,7 +79,7 @@ quotes and write each `'` as `'\''`.
 | Every account's Flow credits and Colab compute units in one table (free; opens each logged-in profile's browser one after another for Flow; never opens a Colab sign-in) | `aistudio usage [--no-flow] [--no-colab] [--json]`: `accounts[]` (`name`, `profile`, `current`, `flow_credits`, `flow_error`, `colab_units`, `colab_rate_per_hour`, `colab_active`, `colab_error`) and `totals` (`flow_credits`, `colab_units`, `colab_rate_per_hour`, `colab_active`) |
 | Chat with the Gemini app (gemini.google.com; uses the account's Gemini app daily limits, no credits, minimized Chrome; adds or continues a conversation in the user's Gemini history) | `aistudio gemini chat --prompt-file <file> [--model auto\|helium\|neon\|carbon] [--chat <c_hex\|hex\|url>] [--timeout 300] --json` -> `{"chat_id", "url", "model", "prompt", "text", "warnings"}` |
 | Ask a NotebookLM notebook; the answer cites its sources (about 0.03% of the quota; joins the notebook's own chat) | `aistudio notebooklm ask <notebook> --file <file> [-s <source>] [--fresh] [--save-note T] --json` -> `{"answer", "references": [{"number", "source_id", "text"}], "next_steps", "warnings"}` |
-| Make a NotebookLM product (**uses quota; quotes only unless `--max-quota PERCENT`**) | `aistudio notebooklm make audio\|video\|slide-deck\|infographic\|comic\|site\|report\|quiz\|flashcards\|mind-map <notebook> ["<focus>"] [--language vi] [--max-quota N -o <file or folder>] --json` |
+| Make a NotebookLM product (**uses quota; quotes only unless `--max-quota PERCENT`**) | `aistudio notebooklm make audio\|video\|slide-deck\|infographic\|comic\|site\|report\|interactive-report\|quiz\|flashcards\|mind-map <notebook> ["<focus>"] [--language vi] [--max-quota N -o <file or folder>] --json` |
 | Save finished NotebookLM products (free) | `aistudio notebooklm product download <notebook> <product>\|--all [-o PATH] [--format F] --json` |
 | Create a NotebookLM notebook, add sources, find new ones | `aistudio notebooklm create "<title>"`, `source add <notebook> <url or file>... \| --text T --title T \| --drive LINK`, `research start <notebook> "<question>" [--import]` |
 | Song with Google Flow Music (flowmusic.app; **5 Flow Music credits, no quote from Flow Music**; writes .m4a, or .wav with `--wav`) | `aistudio flow music --prompt-file <file> [--lyrics-file <file>] [--length SECONDS] [--bpm N] [--seed N] [--title T] [-m 'Lyria 3.5'\|'Lyria 3 Pro'] --max-credits 5 -o song.m4a --json`; without `--max-credits` it only reports the price. No lyrics means an instrumental |
@@ -388,7 +388,17 @@ quotes and write each `'` as `'\''`.
   - There are no credits: NotebookLM counts percent of a 5-hour and a weekly window. Run a `make`
     command without `--max-quota` first, tell the user the estimate, and pass `--max-quota` only
     after their OK. Audio is about 9%, a video 9%, a cinematic video 64%, slides 7%, a report 2%,
-    the rest about 1% or less; deep research 2%.
+    an immersive audio 15%, a comic 2 to 10%, a site 2%, the rest about 1% or less; deep research 2%.
+  - `make slide-deck|video --review` stops at a draft (status `pending_review`). `product get --json`
+    gives it as `draft` (one text per page): show it to the user, then `product approve
+    [--change "<what to do differently>"] --max-quota N` makes the product. The change is applied and
+    the product made in one step, without a second draft; this is where the quota is used.
+  - `product revise <notebook> <deck or comic> [--change PAGE TEXT] [--add PAGE TEXT] [--delete PAGE]
+    [--order 3,1,2] --max-quota N` makes a changed copy (about 0.5% for each page drawn).
+  - `suggest <notebook> --for audio|brief-audio|immersive-audio|video|quiz|flashcards --json` gives
+    `ideas[]` with a `prompt` for `make` (about 0.08% of the quota). For an immersive audio each also has
+    `show`, `voice` and `soundscape`: pass them as `--show`, `--voice` (repeat per speaker) and
+    `--soundscape` of `make audio --format immersive`.
   - `make` waits until the product is ready (audio and video can take 10 to 30 minutes). After a
     timeout do not make it again: `product wait`, then `product download`.
   - Ask first before `delete`, `clear-chat`, `share public --on`, `share add` (gives other people

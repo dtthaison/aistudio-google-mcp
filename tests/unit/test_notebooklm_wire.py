@@ -283,6 +283,9 @@ def test_comics_and_sites():
     site = pad({**dict(enumerate(artifact(10))), 24: page}, 25)
     assert rows.parse_artifact(site)["kind"] == "site"
     assert rows.site_html(site) == "<h1>hi</h1>"
+    page[2:5] = ["https://a.test/viewer", "https://a.test/file", None]
+    assert rows.site_html(site) is None
+    assert rows.artifact_links(site) == {"html": "https://a.test/file"}
     page[:5] = ["a.docx", "application/msword", "https://a.test/x", None, None]
     assert rows.parse_artifact(site)["kind"] == "file" and rows.site_html(site) is None
 

@@ -157,6 +157,11 @@ async def summarize(c: NotebookClient, ref: str) -> dict[str, Any]:
     return {"id": nb, **rows.parse_summary(payload)}
 
 
+# The kind of suggestion that each "Customize" dialog of the page asks for.
+IDEAS = {"audio": 1, "brief-audio": 2, "immersive-audio": 12, "video": 7, "quiz": 8,
+         "flashcards": 9}
+
+
 async def suggest(c: NotebookClient, ref: str, *, about: str | None, sources: tuple[str, ...]
                   ) -> dict[str, Any]:
     nb, ids = await source_ids(c, ref, sources)
@@ -167,6 +172,18 @@ async def suggest(c: NotebookClient, ref: str, *, about: str | None, sources: tu
                notebook=nb, retry=True))
     return {"id": nb, "prompts": rows.parse_prompts(prompts),
             "questions": rows.parse_next_steps(steps)}
+
+
+async def suggest_for(c: NotebookClient, ref: str, kind: str, *, about: str | None,
+                      sources: tuple[str, ...], language: str | None) -> dict[str, Any]:
+    """Prompts for one kind of product; an immersive audio also gets a show, voice and sound."""
+    nb, ids = await source_ids(c, ref, sources)
+    reply = await c.call(
+        Rpc.SUGGEST_PROMPTS,
+        [OPTIONS, nb, [[i] for i in ids], IDEAS[kind], None, about or None,
+         language or await output_language(c) or "en"], notebook=nb, retry=True)
+    ideas = rows.parse_shows(reply) if kind == "immersive-audio" else rows.parse_prompts(reply)
+    return {"id": nb, "for": kind, "ideas": ideas}
 
 
 # --- account -----------------------------------------------------------------------------------

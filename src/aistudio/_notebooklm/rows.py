@@ -29,9 +29,11 @@ ARTIFACT_KINDS = {1: "audio", 2: "report", 3: "video", 5: "mind-map", 7: "infogr
 _APP_KINDS = {1: "flashcards", 2: "quiz", 4: "mind-map"}  # kind 4 holds three page apps
 VIDEO_LOOKS = {1: "explainer", 2: "brief", 3: "cinematic", 4: "short"}
 AUDIO_LOOKS = {1: "deep-dive", 2: "brief", 3: "critique", 4: "debate", 6: "immersive"}
+REPORT_LOOKS = {1: "learning-overview", 2: "executive-overview"}
 COMIC_SIZES = {1: "one-page", 2: "medium", 3: "long"}
 _PROMPT_AT = {1: (6, 1, 0), 2: (7, 1, 5), 3: (8, 2, 2), 4: (9, 1, 2), 7: (14, 0, 0),
-              8: (16, 0, 0), 9: (18, 1, 0), 10: (24, 5, 1), 12: (38, 0, 0)}
+              8: (16, 0, 0), 9: (18, 1, 0), 10: (24, 5, 1), 11: (34, 1, 0),
+              12: (38, 0, 0)}
 CHAT_GOALS = {1: "default", 2: "custom", 3: "learning-guide"}
 CHAT_LENGTHS = {1: "default", 4: "longer", 5: "shorter"}
 # NotebookLM's own action codes; codes it added since are shown by number.
@@ -41,7 +43,8 @@ ACTIONS = {
     12: "canvas", 13: "revise-slide", 14: "edit-flashcards", 15: "deep-research",
     17: "fast-research", 18: "ask", 21: "source-guide", 22: "suggestions",
     # Matched to the estimate the page shows for the same options (2026-12-28).
-    25: "site", 26: "comic-one-page", 27: "comic", 28: "comic-long", 30: "audio-immersive",
+    25: "site", 26: "comic-one-page", 27: "comic", 28: "comic-long", 29: "revise-comic",
+    30: "audio-immersive",
 }
 WINDOWS = {1: "five_hour", 2: "weekly"}
 RESEARCH_STATUS = {1: "in_progress", 2: "completed", 3: "no_results", 4: "cancelled",
@@ -128,6 +131,13 @@ def parse_prompts(payload: Any) -> list[dict[str, str]]:
 
     return [{"title": clean(text_at(r, 0)), "prompt": clean(text_at(r, 1))}
             for r in list_at(payload, 0) if text_at(r, 1)]
+
+
+def parse_shows(payload: Any) -> list[dict[str, Any]]:
+    """Ideas for an immersive audio: slot 3 holds the show type, then a voice and a soundscape."""
+    return [{**idea, "show": text_at(r, 3, 0), "voice": text_at(r, 3, 1, 1),
+             "soundscape": text_at(r, 3, 1, 2)}
+            for r in list_at(payload, 0) for idea in parse_prompts([[r]])]
 
 
 def parse_next_steps(payload: Any) -> list[str]:
@@ -445,7 +455,7 @@ def artifact_links(row: Any) -> dict[str, str]:
         links["pdf"] = _link(opt_index(row, 16, 3))
         links["pptx"] = _link(opt_index(row, 16, 4))
     elif kind == "site":
-        links["html"] = _link(opt_index(row, 24, 2))
+        links["html"] = _link(opt_index(row, 24, 3))  # slot 2 is Drive's viewer, not the file
     elif kind == "comic":
         links["pdf"] = _link(opt_index(row, 38, 3))
     return {fmt: link for fmt, link in links.items() if link}
@@ -468,7 +478,29 @@ def _make_options(row: Any, kind: str) -> dict[str, str | None]:
         return {"format": name(AUDIO_LOOKS, list_at(row, 6, 1), 6), "length": None}
     if kind == "comic":
         return {"format": None, "length": name(COMIC_SIZES, list_at(row, 38, 0), 7)}
+    if kind == "interactive-report":
+        return {"format": REPORT_LOOKS.get(int_at(row, 34, 1, 3) or 0), "length": None}
     return {"format": None, "length": None}
+
+
+def pages(row: Any) -> list[dict[str, str]]:
+    """The pages of a deck or comic: what each picture shows and the words on it."""
+    slot = {"slide-deck": 16, "comic": 38}.get(artifact_kind(row))
+    return [] if slot is None else [{"shows": text_at(p, 1) or "", "text": text_at(p, 2) or ""}
+                                    for p in list_at(row, slot, 2)]
+
+
+def pages_markdown(row: Any) -> str | None:
+    parts = []
+    for number, page in enumerate(pages(row), 1):
+        shows = "\n".join(f"> {line}" for line in page["shows"].strip().splitlines())
+        parts += [t for t in (f"## {number}", page["text"].strip(), shows) if t]
+    return "\n\n".join(parts) + "\n" if parts else None
+
+
+def parse_plan(row: Any) -> list[str]:
+    """The draft of a product that waits for a review: one text a slide or scene."""
+    return [text for text in (text_at(part, 0) for part in list_at(row, 30, 0)) if text]
 
 
 def parse_artifact(row: Any) -> dict[str, Any]:
@@ -481,13 +513,14 @@ def parse_artifact(row: Any) -> dict[str, Any]:
             and not artifact_links(row):
         status = "in_progress"  # marked done before its file can be downloaded
     length = opt_index(row, 6, 6) if kind == "audio" else opt_index(row, 8, 5)
+    draft = {"draft": parse_plan(row)} if status == "pending_review" else {}
     return {
         "id": artifact_id, "title": text_at(row, 1) or "", "kind": kind, "status": status,
         **_make_options(row, kind),
         "prompt": text_at(row, *_PROMPT_AT[code]) if code in _PROMPT_AT else None,
         "seconds": _seconds(length) if kind in ("audio", "video") else None,
         "source_ids": [i for i in (_source_id(opt_index(s, 0)) for s in list_at(row, 3)) if i],
-        "created_at": time_at(row, 15),
+        "created_at": time_at(row, 15), **draft,
     }
 
 
@@ -534,15 +567,63 @@ def app_data(payload: Any) -> tuple[str, Any]:
 
 
 def site_html(row: Any) -> str | None:
-    """A site's page, when the reply carries it: as text or as base64."""
-    text = text_at(row, 24, 3)
-    if text and "<" in text:
-        return text
+    """A site's page, when the reply carries its bytes (the product list leaves them out)."""
     raw = text_at(row, 24, 4)
     try:
         return base64.b64decode(raw).decode("utf-8") if raw else None
     except ValueError:
         return None
+
+
+def _span(span: Any) -> str:
+    """A piece of rich text: slot 1 holds its marks (bold, italic, … formula)."""
+    text = text_at(span, 2, 0) or ""
+    core = text.strip()
+    if not core:
+        return text
+    if opt_index(span, 2, 1, 9):
+        marked = f"${core}$"
+    else:
+        mark = "**" * bool(opt_index(span, 2, 1, 0)) + "*" * bool(opt_index(span, 2, 1, 1))
+        marked = f"{mark}{core}{mark}"
+    start = text.index(core)
+    return text[:start] + marked + text[start + len(core):]
+
+
+def embedded_ids(row: Any) -> list[str]:
+    """The products an interactive report offers to make, in the order it shows them."""
+    return [i for i in (text_at(b, 12, 0) for b in list_at(row, 34, 0, 0, 0)) if i]
+
+
+def interactive_markdown(row: Any, embedded: dict[str, str]) -> str | None:
+    """An interactive report as Markdown; ``embedded`` says what stands for each inner product."""
+    parts: list[str] = []
+    listed = False
+    for block in list_at(row, 34, 0, 0, 0):
+        inner = text_at(block, 12, 0)
+        if inner is not None:
+            text, item = embedded.get(inner, ""), False
+        else:
+            spans = list_at(block, 2, 0)
+            text = "".join(_span(s) for s in spans)
+            seen = bool(text.strip())
+            if not seen:  # a kind of block not seen yet: keep its words
+                text = " ".join(strings(block))
+            bullet = opt_index(block, 2, 3)
+            item = bool(text.strip()) and isinstance(bullet, list) and bool(bullet)
+            if not text.strip():
+                continue
+            if item:
+                sign = next((v["101"] for v in _dicts(bullet) if "101" in v), None)
+                number = isinstance(sign, str) and re.fullmatch(r"\d+\.", sign)
+                text = "  " * (int_at(bullet, 2) or 0) + f"{sign if number else '-'} {text}"
+            elif level := {4: 1, 5: 2, 6: 3, 7: 4}.get(int_at(block, 2, 1, 1) or 0):
+                plain = "".join(text_at(s, 2, 0) or "" for s in spans) if seen else text
+                text = "#" * level + " " + plain
+        if text.strip():
+            parts.append(("\n" if item and listed else "\n\n" if parts else "") + text)
+            listed = item
+    return "".join(parts) + "\n" if parts else None
 
 
 def report_markdown(row: Any) -> str | None:

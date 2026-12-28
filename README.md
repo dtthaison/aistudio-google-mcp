@@ -101,7 +101,7 @@ tracks your working copy. `uv tool uninstall aistudio-py` removes it; your sessi
 | Accounts | `login`, `auth check/logout`, `profile create/list/switch/delete` | free |
 | Gemini app | `gemini chat/models/chats/get` (chat with gemini.google.com) | no credits; your Gemini app daily limits |
 | NotebookLM | `notebooklm list/get/create/ask/usage`, `notebooklm source/note/label/collection/share ...`, `notebooklm product list/download` | free (`ask` and fast research use a sliver of your NotebookLM quota) |
-| NotebookLM | `notebooklm make KIND` (audio, video, slides, comic, site, quiz, report, …), `product retry/revise-slide`, `research start --deep` | NotebookLM quota, only with `--max-quota PERCENT` |
+| NotebookLM | `notebooklm make KIND` (audio, video, slides, comic, site, quiz, report, …), `product approve/revise/revise-slide/retry`, `research start --deep` | NotebookLM quota, only with `--max-quota PERCENT` |
 | Google Colab | `colab ...` (Google's Colab CLI, one account per profile) | free; `new` and `run` start a VM that uses compute units, only with `--allow-spend` |
 
 ```sh
@@ -365,12 +365,19 @@ aistudio notebooklm usage                                        # quota used, a
 - **Sources**: web pages, YouTube, files (PDF, DOCX, TXT, MD, CSV, EPUB, PPTX, audio, images), text,
   Google Drive files (`--drive`) and Play Books (`source books`, `source add-book`). `source clean`
   deletes failed and duplicate sources.
-- **Products** (`make KIND`): audio, video, slide-deck, infographic, comic, site, report, quiz,
-  flashcards, mind-map. `product download` saves m4a, mp4, pdf/pptx, png, html, md, csv and json
-  files; `product export` saves a report or table to Google Docs or Sheets. NotebookLM no longer
+- **Products** (`make KIND`): audio, video, slide-deck, infographic, comic, site, report,
+  interactive-report, quiz, flashcards, mind-map. `product download` saves m4a, mp4, pdf/pptx, png,
+  html, md, csv and json files (`--format md` on a deck or comic saves its words); `product export` saves a report or table to Google Docs or Sheets. NotebookLM no longer
   makes data tables; the ones you have can still be downloaded, copied and exported.
-- `make audio --format immersive --minutes 5` makes an audio with music and sound (about 15% of the
-  quota). `make KIND --later` is NotebookLM's "Generate later": the command does not wait.
+- **Immersive audio**: `make audio --format immersive --minutes 5` makes an audio with music and sound
+  (about 15% of the quota). `suggest --for immersive-audio` gives ideas with a show type, voice and background
+  sound; pass what you like as `--show`, `--voice` and `--soundscape`.
+- **Drafts**: `make slide-deck --review` (or `video`) stops at an outline. `product get` shows it, and
+  `product approve [--change "add a slide about X"]` makes the product. In a test the draft cost
+  almost nothing and approving it cost the full estimate.
+- **Changing pages**: `product revise Bees DECK --change 2 "bigger title" --add 3 "a slide about
+  honey" --delete 5 --max-quota 1` makes a new copy of a deck or comic; `--order 3,1,2` moves pages.
+- `make KIND --later` is NotebookLM's "Generate later": the command does not wait.
 - **Quota**: NotebookLM has no credits. It counts a percentage of a 5-hour and a weekly window and
   publishes an estimate for each action (`usage`). A command that makes something needs
   `--max-quota PERCENT`; without it nothing starts and you see the estimate. The estimate is
@@ -449,8 +456,9 @@ takes no extra ingredients (not measured). New characters have no voice: set one
   either for you: without the flag the command stops before anything is generated. Pass it only
   when it's true, or answer AI Studio's notice once yourself with `--visible`.
 - **NotebookLM quota.** A percentage of a 5-hour and a weekly window. `notebooklm make`, `product
-  retry`, `product revise-slide` and `research start --deep` start only with `--max-quota PERCENT`,
-  and are refused when NotebookLM's estimate is higher or missing. Not part of the spend log.
+  retry`, `product approve`, `product revise`, `product revise-slide` and `research start --deep`
+  start only with `--max-quota PERCENT`, and are refused when NotebookLM's estimate is higher or
+  missing. Not part of the spend log.
 - A run that times out may still finish, and be charged, on Google's side. Check AI Studio or
   Flow before you run it again.
 - **The spend log.** Every run that spent, or may have spent, is added to a local file

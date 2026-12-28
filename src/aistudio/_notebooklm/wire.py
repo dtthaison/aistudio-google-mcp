@@ -17,6 +17,7 @@ from urllib.parse import quote
 from aistudio._rpc.wire import opt_index
 from aistudio.exceptions import (
     AIStudioError,
+    AuthError,
     SchemaDriftError,
     ServerError,
     ValidationError,
@@ -72,6 +73,7 @@ class Rpc(str, Enum):
     GET_ARTIFACT_HTML = "v9rmvd"
     REVISE_SLIDE = "KmcKPe"
     RETRY_ARTIFACT = "Rytqqe"
+    UPDATE_DRAFT = "hRBcub"
     COPY_ARTIFACTS = "mKDdke"
     ARTIFACT_CHOICES = "sqTeoe"
     DISCOVER_SOURCES = "Es3dTe"
@@ -140,6 +142,10 @@ def frames(text: str) -> Iterator[list[Any]]:
                 yield entry
 
 
+class SignedOutError(AuthError):
+    """Google no longer knows this session (not: this account may not do that). Nothing was done."""
+
+
 def status_error(what: str, status: Any) -> AIStudioError | None:
     """The error in a frame's status slot ``[code, message?, details?]``, if it holds one."""
     code = opt_index(status, 0)
@@ -149,6 +155,8 @@ def status_error(what: str, status: Any) -> AIStudioError | None:
     message = f"NotebookLM refused {what} (status {code}"
     message += f": {detail[:300]})" if isinstance(detail, str) and detail else ")"
     err = error_from_status(code, message)
+    if code == 16:
+        return SignedOutError(message, hint=err.hint)
     if code == 5:
         err.hint = _FIRST_RUN_HINT
     elif code == 8:

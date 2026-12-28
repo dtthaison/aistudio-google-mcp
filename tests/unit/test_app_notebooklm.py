@@ -6,8 +6,10 @@ import pytest
 
 from aistudio._app import notebooklm as app
 from aistudio._app import notebooklm_studio as studio
+from aistudio._notebooklm import rows
 from aistudio._notebooklm.wire import Rpc
 from aistudio.exceptions import (
+    AuthError,
     GenerationFailedError,
     NetworkError,
     NotFoundError,
@@ -424,8 +426,18 @@ def test_create_params_of_every_kind():
         ["P", "en", 2, None, None, None, 1, 1]]
     assert config("audio", 6, format="immersive", minutes="10")[1] == [
         None, ["P", None, None, one, "en", None, 6, None, 10]]
-    assert config("mind-map", 9) == (4, [None, [4, None, "P"]])
-    assert config("mind-map", 9, prompt=None) == (4, [None, [4]])
+    assert config("mind-map", 9) == (4, [None, [4, None, "P", "en"]])
+    assert config("mind-map", 9, prompt=None) == (4, [None, [4, None, None, "en"]])
+    assert config("interactive-report", 34) == (11, [None, ["P", "en", None, 1]])
+    assert config("interactive-report", 34, format="executive-overview")[1] == [
+        None, ["P", "en", None, 2]]
+    assert config("audio", 6, format="immersive", show="investigative")[1][1][7:] == [
+        "investigative", 5]
+    assert config("audio", 6, format="immersive", voices=("low", "high"),
+                  soundscape="rain")[1][1][7:] == [
+        None, 5, None, [[None, "low"], [None, "high"]], "rain"]
+    assert config("audio", 6, format="immersive", voices=("low",))[1][1][9:] == [
+        None, [[None, "low"]]]
     assert config("quiz", 9) == (4, [None, [2, None, "P", "en", None, None, None, [2, 2]]])
     assert config("quiz", 9, question_types=("multiple-choice",), images=False)[1][1][7] == [
         2, 2, None, [1, 3, 4], [True]]
@@ -443,7 +455,9 @@ def test_create_params_of_every_kind():
     studio.Product("video", options={"style_prompt": "ink"}),
     studio.Product("report", options={"format": "custom"}),
     studio.Product("audio", options={"minutes": "5"}),
-    studio.Product("mind-map", language="vi"),
+    studio.Product("audio", options={"show": "investigative"}),
+    studio.Product("audio", options={"voices": ("low",)}),
+    studio.Product("audio", options={"soundscape": "rain"}),
     studio.Product("video", language="vi", options={"format": "cinematic"}),
     studio.Product("audio", options={"format": "immersive", "length": "long"}),
 ])
@@ -518,6 +532,41 @@ async def test_a_half_made_source_or_note_is_named(tmp_path):
     assert NEW in caught.value.hint
 
 
+def test_later_and_review_sit_after_the_product():
+    def rest(**flags):
+        return studio.create_params(NB, [S1], studio.Product("slide-deck", "P", "en"), **flags)[3:]
+
+    assert rest() == []
+    assert rest(review=True) == [None, None, [1]]
+    assert rest(later=True) == [None, None, None, [1]]
+    assert rest(later=True, review=True) == [None, None, [1], [1]]
+
+
+async def test_suggested_shows_carry_their_voice_and_sound():
+    c = FakeClient(SUGGEST_PROMPTS=[[["Bees", "Tell it", None,
+                                      ["field_tape", [None, "low voice", "rain"]]],
+                                     ["Plain", "Just this"]]])
+    found = await app.suggest_for(c, NB, "immersive-audio", about=None, sources=(),
+                                  language="vi")
+    assert found["ideas"] == [
+        {"title": "Bees", "prompt": "Tell it", "show": "field_tape", "voice": "low voice",
+         "soundscape": "rain"},
+        {"title": "Plain", "prompt": "Just this", "show": None, "voice": None,
+         "soundscape": None}]
+    assert c.params("SUGGEST_PROMPTS")[0][3:] == [12, None, None, "vi"]
+    plain = await app.suggest_for(c, NB, "quiz", about="bees", sources=(), language="vi")
+    assert plain["ideas"][0] == {"title": "Bees", "prompt": "Tell it"}
+    assert c.params("SUGGEST_PROMPTS")[1][3:] == [8, None, "bees", "vi"]
+
+
+async def test_a_broken_wait_says_the_product_goes_on():
+    c = FakeClient(LIST_ARTIFACTS=AuthError("signed out", hint="sign in"))
+    with pytest.raises(AuthError) as caught:
+        await studio.wait_product(c, NB, ART, timeout_s=60, sleep=no_sleep, clock=Clock())
+    assert caught.value.hint.startswith("sign in; ")
+    assert f"notebooklm product wait {NB} {ART}" in caught.value.hint
+
+
 async def test_waiting_ends_when_the_thing_is_gone():
     c = FakeClient(POLL_RESEARCH=[[]])
     with pytest.raises(NotFoundError):
@@ -577,13 +626,136 @@ async def test_retry_and_revise_need_a_budget_and_the_right_product():
     await studio.retry_product(c, NB, ART, max_quota=70)
     assert c.params("RETRY_ARTIFACT") == [[studio.CREATE_OPTIONS, ART]]
     with pytest.raises(ValidationError, match="not a slide deck"):
-        await studio.revise_slide(c, NB, ART, 1, "x", max_quota=1)
+        await studio.revise_pages(c, NB, ART, studio.Revision(((1, "x"),)), max_quota=1)
     done = FakeClient(LIST_ARTIFACTS=[[artifact(code=8)]], REVISE_SLIDE=[artifact(1, 8, NEW)])
-    done.replies["LIST_ARTIFACTS"][0][0][16] = [0, 0, 0, "https://a.test/pdf"]
+    done.replies["LIST_ARTIFACTS"][0][0][16] = [0, 0, PAGES, "https://a.test/pdf"]
     with pytest.raises(ValidationError, match="only a failed"):
         await studio.retry_product(done, NB, ART, max_quota=70)
-    assert (await studio.revise_slide(done, NB, ART, 2, "blue", max_quota=1))["id"] == NEW
-    assert done.params("REVISE_SLIDE") == [[[2], ART, [[[1, "blue"]]]]]
+    blue = studio.Revision(((2, "blue"),))
+    assert (await studio.revise_pages(done, NB, ART, blue, max_quota=1))["id"] == NEW
+    assert done.params("REVISE_SLIDE") == [[studio.CREATE_OPTIONS, ART, [[[1, "blue"]]]]]
+    with pytest.raises(OverBudgetError):  # two pages to draw cost twice
+        await studio.revise_pages(done, NB, ART, studio.Revision(((1, "a"), (2, "b"))),
+                                  max_quota=0.9)
+
+
+PAGES = [[["https://a.test/1", 9, 9], "A bridge", "ONE"], [None, "A tower", "TWO"],
+         [None, "A map", "THREE"]]
+
+
+@pytest.mark.parametrize("revision, sent", [
+    (studio.Revision(((1, "big"),)), [[[0, "big"]]]),
+    (studio.Revision(deletes=(1,)), [None, None, [1, 2]]),
+    (studio.Revision(adds=((2, "new"),)), [None, [["new"]], [0, 1, -1, 2]]),
+    (studio.Revision(adds=((3, "end"), (0, "start"))), [None, [["start"], ["end"]],
+                                                        [-1, 0, 1, 2, -1]]),
+    (studio.Revision(((3, "x"),), ((3, "new"),), (1,), (3, 2)), [
+        [[2, "x"]], [["new"]], [2, -1, 1]]),
+])
+def test_revision_params(revision, sent):
+    assert studio.revision_params(revision, 3) == sent
+
+
+@pytest.mark.parametrize("revision", [
+    studio.Revision(), studio.Revision(((4, "x"),)), studio.Revision(((0, "x"),)),
+    studio.Revision(((1, " "),)), studio.Revision(adds=((-1, "x"),)),
+    studio.Revision(((1, "x"),), deletes=(0,)), studio.Revision(((1, "a"), (1, "b"))),
+    studio.Revision(((1, "a"),), deletes=(1,)), studio.Revision(adds=((1, "a"),), deletes=(1,)),
+    studio.Revision(deletes=(1, 2, 3)), studio.Revision(order=(1, 2)),
+    studio.Revision(order=(1, 2, 3)), studio.Revision(order=(1, 1, 2)),
+])
+def test_a_revision_that_makes_no_sense_is_refused(revision):
+    with pytest.raises(ValidationError):
+        studio.revision_params(revision, 3)
+
+
+async def test_a_draft_is_shown_and_approved_once():
+    draft = artifact(6, code=8)
+    draft += [None] * 12
+    draft[30] = [[["**One**: a bridge"], ["**Two**: a tower"]]]
+    c = FakeClient(LIST_ARTIFACTS=[[draft]], UPDATE_DRAFT=artifact(2, code=8), LIST_QUOTA=[
+        None, QUOTA[1], None, [[6, True, 6, 2, None, 6.925]]])
+    seen = await studio.wait_product(c, NB, ART, timeout_s=60, sleep=no_sleep, clock=Clock())
+    assert seen["status"] == "pending_review" and len(seen["draft"]) == 2
+    quote = await studio.approve_draft(c, NB, ART, max_quota=None)
+    assert quote["draft"][0].startswith("**One**") and changes(c) == []
+    with pytest.raises(OverBudgetError):
+        await studio.approve_draft(c, NB, ART, max_quota=5)
+    assert (await studio.approve_draft(c, NB, ART, max_quota=7))["status"] == "in_progress"
+    await studio.approve_draft(c, NB, ART, change="add radio", max_quota=7)
+    assert c.params("UPDATE_DRAFT") == [[studio.CREATE_OPTIONS, ART],
+                                        [studio.CREATE_OPTIONS, ART, None, [["add radio"]]]]
+    deck = artifact(3, code=8)
+    deck[16] = [0, 0, PAGES, "https://a.test/pdf"]
+    c.replies["LIST_ARTIFACTS"] = Turns([[draft]], [[draft]], [[deck]])  # a list that lags
+    finished = await studio.approve_draft(c, NB, ART, max_quota=7, wait_s=600, sleep=no_sleep,
+                                          clock=Clock())
+    assert finished["status"] == "completed"
+    done = FakeClient(LIST_ARTIFACTS=[[artifact(code=2)]])
+    with pytest.raises(ValidationError, match="no draft"):
+        await studio.approve_draft(done, NB, ART, max_quota=7)
+
+
+async def test_a_comic_is_revised_at_its_own_price():
+    comic = [*artifact(3, code=12), *[None] * 20]
+    comic[38] = [["P", "en", 6, None, None, None, 0, 1], "T", PAGES, "https://a.test/pdf"]
+    c = FakeClient(LIST_ARTIFACTS=[[comic]], REVISE_SLIDE=[artifact(1, 12, NEW)], LIST_QUOTA=[
+        None, QUOTA[1], None, [[29, True, 6, 2, None, 0.6]]])
+    quote = await studio.revise_pages(c, NB, ART, studio.Revision(deletes=(1,)), max_quota=None)
+    assert quote["quota"]["action"] == "revise-comic" and changes(c) == []
+    assert quote["quota"]["estimated_percent"] == 0.6
+    new = await studio.revise_pages(c, NB, ART, studio.Revision(order=(3, 2, 1)), max_quota=1)
+    assert new["kind"] == "comic" and new["revised_from"] == ART
+    assert c.params("REVISE_SLIDE")[0][2] == [None, None, [2, 1, 0]]
+
+
+def test_report_blocks_of_an_unknown_shape_keep_their_words():
+    def text(*blocks):
+        return rows.interactive_markdown([*[None] * 34, [[[list(blocks)]]]], {})
+
+    assert text([0, 9, [[], [None, 5], "Section"]]) == "## Section\n"
+    assert text([0, 9, [[[0, 9, ["a ** b ", [True, True]]], [0, 9, ["c"]]], [None, 6]]]
+                ) == "### a ** b c\n"
+    assert text([0, 9, [[[0, 1, [None]]], None, None, None, "kept"]]) == "kept\n"
+    assert text([0, 9, [[[0, 1, ["plain"]]], None, None, []]]) == "plain\n"
+    assert text([0, 9, [[[0, 1, ["b"]]], None, None, [None, None, 0, {"x": 1}, {"101": "2."}]]]
+                ) == "2. b\n"
+    assert text([0, 9, [[], None, None, [None, None, 0, {"102": 1}]]]) is None
+
+
+def text_block(*spans, level=None, bullet=None):
+    style = [None, level] if level else None
+    return [0, 9, [[[0, 9, list(s)] for s in spans], style, None, bullet]]
+
+
+async def test_an_interactive_report_becomes_markdown(tmp_path):
+    report = artifact(3, code=11, title="Lights")
+    report += [None] * 20
+    report[34] = [[[[
+        text_block(["Intro"], level=5), text_block(["Old "], ["towers ", [True]], ["burn"]),
+        text_block(["wood"], bullet=[None, None, 0, {"101": "•"}]),
+        text_block(["oil", [None, True]], bullet=[None, None, 1, {"101": "2."}]),
+        [*[None] * 12, [NEW, 1]], text_block(["C_2", [*[None] * 9, 1]]),
+    ]]], ["P", "en", None, 2]]
+    inner = artifact(5, code=8, sid=NEW, title="More towers")
+    c = FakeClient(LIST_ARTIFACTS=[[report]], GET_ARTIFACT_HTML=[inner])
+    saved = await studio.download(c, NB, ART, output=tmp_path / "r.md")
+    assert (tmp_path / "r.md").read_text() == (
+        "# Lights\n\n## Intro\n\nOld **towers** burn\n\n- wood\n  2. *oil*\n\n"
+        "> Slide deck: More towers\n\n$C_2$\n")
+    assert saved["format"] == "md"
+    item = (await studio.list_products(c, NB))[0]
+    assert item["format"] == "executive-overview" and item["prompt"] == "P"
+
+
+async def test_a_deck_can_be_saved_as_its_words(tmp_path):
+    deck = artifact(3, code=8, title="Deck")
+    deck[16] = [None, None, PAGES[:2], "https://a.test/pdf"]
+    c = FakeClient(LIST_ARTIFACTS=[[deck]])
+    await studio.download(c, NB, ART, output=tmp_path / "d.md", fmt="md")
+    assert (tmp_path / "d.md").read_text() == (
+        "# Deck\n\n## 1\n\nONE\n\n> A bridge\n\n## 2\n\nTWO\n\n> A tower\n")
+    assert c.files == []
 
 
 # --- products and downloads ----------------------------------------------------------------------

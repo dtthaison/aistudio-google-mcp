@@ -35,7 +35,9 @@ notebook_argument = click.argument("notebook")
 
 def run(state: CliState, work: Callable[[NotebookClient], Awaitable[T]]) -> T:
     async def go() -> T:
-        async with NotebookClient(Session.load(state.profile())) as client:
+        profile = state.profile()
+        async with NotebookClient(Session.load(profile),
+                                  reload=lambda: Session.load(profile)) as client:
             return await work(client)
 
     return asyncio.run(go())
@@ -206,11 +208,21 @@ def summary_cmd(state: CliState, notebook: str, json_output: bool) -> None:
 @notebooklm.command("suggest")
 @notebook_argument
 @click.option("--about", help="What the suggestions should be about.")
+@click.option("--for", "kind", type=click.Choice(list(app.IDEAS)),
+              help="Suggest prompts for \"make\" with this kind of product.")
+@click.option("--language", metavar="CODE", help="With --for: their language.")
 @source_option
 @common
-def suggest_cmd(state: CliState, notebook: str, about: str | None, sources: tuple[str, ...],
-                json_output: bool) -> None:
-    """Suggest prompts and next questions for a notebook."""
+def suggest_cmd(state: CliState, notebook: str, about: str | None, kind: str | None,
+                language: str | None, sources: tuple[str, ...], json_output: bool) -> None:
+    """Suggest prompts and next questions for a notebook, or prompts for a product."""
+    if language and not kind:
+        raise ValidationError("--language goes with --for")
+    if kind:
+        emit(run(state, lambda c: app.suggest_for(c, notebook, kind, about=about, sources=sources,
+                                                  language=language)),
+             json_output=json_output, render=fields)
+        return
     emit(run(state, lambda c: app.suggest(c, notebook, about=about, sources=sources)),
          json_output=json_output, render=fields)
 

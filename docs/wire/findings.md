@@ -1872,7 +1872,7 @@ infographic 0.9, 6 slides 6.9, 7 report 1.7, 8 table 1.3, 9 flashcards 0.6, 10 q
 
 **Actions without a name.** The page shows an "Estimated use" bar for the options chosen in a
 "Customize" dialog. Matching those bars with the listed estimates names some codes: 25 site 1.9, 26
-comic one-page, 27 comic medium 4.9, 28 comic long 9.9, 30 immersive audio 15.1 (the bar is the same
+comic one-page 2.0, 27 comic medium 4.9, 28 comic long 9.9, 30 immersive audio 15.1 (the bar is the same
 for 5 and 40 minutes). The others stay unknown, and aistudio shows them without a name.
 
 **Making a product.** The page's CREATE options are now
@@ -1887,7 +1887,7 @@ create call blocked, so nothing was made:
   30, 40).
 - Slides: length 3 default, 2 short.
 - "Generate later" adds `null, null, null, [1]` after the product.
-- A cinematic video is sent without a language or a look.
+- A cinematic video is sent without a language or a look. A mind map takes a language (slot 3).
 
 **Data tables are gone.** The Studio panel has no "Data Table" tile, and every CREATE of type 9 was
 refused with status 3. Old tables can still be read, copied, downloaded and exported to Sheets.
@@ -1898,9 +1898,36 @@ slide edit; the products were downloaded. A report was exported to Docs and an o
 The public link was turned on and off. All of it used 12.1% of the 5-hour window, against about 30%
 estimated.
 
-**Not made live:** comic, site, immersive audio, cinematic video, `--later`. Their requests match the
-page's own, but no result has been seen: where a comic's PDF and a site's HTML sit in the reply comes
-from the page's script only.
+Later the same day: a one-page comic, a site, a 5-minute immersive audio (it came out 3:29 long),
+an interactive report, a reviewed slide deck, a comic page revision and a quiz with `--later`.
+Together they used 22.3%. Exact charges: slides 6.925 (on approval; the draft itself did not
+show in the count), comic revision 0.6 (so action 29 is the comic revision).
+
+**Not made live:** cinematic video, an immersive audio with `--show`/`--voice`/`--soundscape`, and a
+deck with added or moved pages. Their requests match what the page sends.
+
+- **Site file.** Row slot 24: slot 3 is the HTML file; slot 2 is Drive's viewer, whose reply is a small
+  JSON, so a download from it "works" but is not the page.
+- **Interactive report** (type 11, the page's default report): CREATE slot 34 = `[null, [prompt, language,
+  null, template]]`, template 1 Learning Overview, 2 Executive Overview. In the list, 34→0→0→0 holds
+  the blocks: slot 2 = `[spans, [null, level], null, bullet]`, a span is `[from, to, [text, marks]]` with
+  marks 0 bold, 1 italic, 9 formula; level 5 is a section, 6 a sub-section; a bullet is `[null, null,
+  depth, {"101": "•" or "1."}]`. A block with only slot 12 = `[id, 1]` stands for a product the report
+  offers; `v9rmvd` with that id gives its row (status 5, suggested).
+- **Review first.** `[1]` at index 5 of CREATE. The product waits with status 6 and its plan at row slot
+  30 = `[[[text], …]]`. `hRBcub` `[options, id]` goes on; `[options, id, null, [[feedback]]]` changes the
+  plan and goes on at once, without a second draft.
+- **Page changes** (`KmcKPe`): `[options, id, [[[index, text], …], [[text], …], [order]]]`: changed pages,
+  new pages, then the new order when it changes (0-based, a new page is -1, a deleted page is left
+  out). It works for decks (type 8) and comics (type 12). Pages are at slot 16→2 or 38→2 as
+  `[[url, width, height], what it shows, its words]`.
+- **Immersive audio** settings: slot 7 show type (`investigative`, `field_tape`, `explainer`, …), slot 10
+  voices `[[name, description], …]`, slot 11 soundscape. Ideas come from `otmP3b` `[options, notebook,
+  sources, 12, null, topic, language]`; slot 3 of an idea = `[type, [null, voice, soundscape]]`.
+- **Suggestion kinds** (slot 3 of `otmP3b`), as each dialog sends them: 1 audio, 2 brief audio, 7 video, 8
+  quiz, 9 flashcards, 12 immersive audio. 13 is refused.
+- **A session can be renewed while a long wait runs**: a list call then fails with status 16. Reading
+  the page again, or the cookies a browser saved since, fixes it.
 
 - A flashcard side can be `{"flashcardContentBlock": [{"type": "text", "content": …}]}`.
 - In a citation, slot 5 holds `[[source id], passage id]`, and slot 4 is one list of text blocks.
